@@ -15,6 +15,11 @@ APPLY="${INSTALL_DIR}/scripts/self-update-apply.sh"
 REQUEST="${SIGNAL_DIR}/request"
 LOCK="${SIGNAL_DIR}/.proxora-update.lock"
 APPLY_LOCK="${INSTALL_DIR}/.proxora-update.lock"
+APP_NAME="${PROXORA_APP_CONTAINER:-proxora}"
+WG_NAME="${PROXORA_WG_CONTAINER:-proxora-wireguard}"
+WG_CHECK_EVERY="${PROXORA_WG_CHECK_INTERVAL:-30}"
+SELF_SRC="${INSTALL_DIR}/scripts/update-watcher.sh"
+SELF_SUM="$(md5sum "$0" 2>/dev/null | cut -d' ' -f1 || true)"
 
 if ! echo "$REPO" | grep -Eq '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$'; then
   echo "ERROR: invalid PROXORA_REPO" >&2
@@ -73,7 +78,90 @@ start_updater() {
     "$UPDATER_IMAGE" sh "$APPLY"
 }
 
+# --- WireGuard sidecar watchdog -------------------------------------------
+# proxora-wireguard joins the network namespace of the proxora container
+# (network_mode: service:proxora). If proxora is recreated or restarted on its
+# own (e.g. a manual "docker compose up -d proxora"), the sidecar stays in the
+# old, dead namespace: no wg0 in the app, no handshake, federation down.
+# Detect that and recreate only the sidecar.
+ts_num() {
+  # 2026-12-04T07:27:13.930199739Z -> 20261204072713
+  echo "${1%%.*}" | tr -dc '0-9'
+}
+
+wg_stale() {
+  app="$(docker inspect -f '{{.State.Running}} {{.Id}} {{.State.StartedAt}}' "$APP_NAME" 2>/dev/null)" || return 1
+  wg="$(docker inspect -f '{{.State.Running}} {{.HostConfig.NetworkMode}} {{.State.StartedAt}}' "$WG_NAME" 2>/dev/null)" || return 1
+  set -- $app
+  [ "$1" = "true" ] || return 1
+  app_id="$2"; app_started="$(ts_num "$3")"
+  set -- $wg
+  [ "$1" = "true" ] || return 1
+  wg_mode="$2"; wg_started="$(ts_num "$3")"
+  case "$wg_mode" in
+    container:*) ;;
+    *) return 1 ;;
+  esac
+  if [ "$wg_mode" != "container:${app_id}" ]; then
+    echo "==> WireGuard is attached to an old Proxora container (${wg_mode#container:})"
+    return 0
+  fi
+  if [ -n "$app_started" ] && [ -n "$wg_started" ] && [ "$app_started" -gt "$wg_started" ]; then
+    echo "==> Proxora restarted after WireGuard (${app_started} > ${wg_started})"
+    return 0
+  fi
+  return 1
+}
+
+reattach_wireguard() {
+  project="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$WG_NAME" 2>/dev/null || true)"
+  files="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$WG_NAME" 2>/dev/null || true)"
+  workdir="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$WG_NAME" 2>/dev/null || true)"
+  service="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$WG_NAME" 2>/dev/null || true)"
+  [ -n "$workdir" ] || workdir="$INSTALL_DIR"
+  [ -n "$service" ] || service="proxora-wireguard"
+  if [ -z "$project" ] || [ -z "$files" ]; then
+    echo "==> WireGuard container has no compose labels, restarting it" >&2
+    docker restart "$WG_NAME" >/dev/null 2>&1 || true
+    return
+  fi
+  set -- -p "$project" --project-directory "$workdir"
+  old_ifs="$IFS"; IFS=','
+  for f in $files; do
+    set -- "$@" -f "$f"
+  done
+  IFS="$old_ifs"
+  echo "==> Reattaching WireGuard to the current Proxora container"
+  if ! (cd "$workdir" && docker compose "$@" up -d --no-build --no-deps --force-recreate "$service"); then
+    echo "==> compose reattach failed, restarting $WG_NAME" >&2
+    docker restart "$WG_NAME" >/dev/null 2>&1 || true
+  fi
+}
+
+check_wireguard() {
+  apply_busy && return 0
+  if wg_stale; then
+    reattach_wireguard
+  fi
+}
+
+# Pick up a newer watcher after "git pull"/self-update. The script is
+# bind-mounted as a single file, so the container keeps the old inode until it
+# restarts; the install dir mount always shows the current version.
+maybe_reload() {
+  [ -n "$SELF_SUM" ] && [ -s "$SELF_SRC" ] || return 0
+  apply_busy && return 0
+  sum="$(md5sum "$SELF_SRC" 2>/dev/null | cut -d' ' -f1)" || return 0
+  [ -n "$sum" ] && [ "$sum" != "$SELF_SUM" ] || return 0
+  if sh -n "$SELF_SRC" 2>/dev/null; then
+    echo "==> Watcher script changed, reloading"
+    exec sh "$SELF_SRC"
+  fi
+  SELF_SUM="$sum"
+}
+
 sync_lock
+tick=0
 
 while true; do
   if [ -f "$REQUEST" ]; then
@@ -92,5 +180,11 @@ while true; do
     fi
   fi
   sync_lock
+  tick=$((tick + 2))
+  if [ "$tick" -ge "$WG_CHECK_EVERY" ]; then
+    tick=0
+    check_wireguard || true
+    maybe_reload
+  fi
   sleep 2
 done
