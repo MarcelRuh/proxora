@@ -4,9 +4,16 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [2.7.6] – 2026-12-04
+
 ### Changed
 
 - Host updates (System → Updates and the dashboard): once `pveupgrade` has finished and opened its shell, Proxora types `apt autoremove -y` so old kernels and orphaned packages are removed. It is only sent after the "starting shell" line, never into a dist-upgrade prompt.
+
+### Fixed
+
+- WireGuard federation dropped after the Proxora container was recreated or restarted on its own (for example a manual `docker compose up -d proxora`). The WireGuard sidecar stayed in the old, dead network namespace, so there was no handshake and peers such as other Proxora instances were unreachable. The updater container now checks every 30 s whether `proxora-wireguard` still shares the network of the current Proxora container and recreates only the sidecar if it does not. It skips this while an update is running.
+- Updater: the watcher reloads itself when `scripts/update-watcher.sh` changed after an update. Before, it kept running the old script until the container was restarted.
 
 ## [2.7.5] – 2026-11-26
 
