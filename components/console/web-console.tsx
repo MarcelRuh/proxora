@@ -8,7 +8,7 @@ import { ConfirmAction } from "@/components/confirm-action";
 import { Maximize2, Minus, Plus, RefreshCw } from "lucide-react";
 import { useI18n } from "@/components/i18n/locale-provider";
 import { consoleProxyErrorDetail } from "@/lib/host-console";
-import { LXC_APT_UPGRADE_INPUT } from "@/lib/lxc-apt";
+import { HOST_APT_AUTOREMOVE_LINE, HOST_UPGRADE_SHELL_MARKER, LXC_APT_UPGRADE_INPUT } from "@/lib/lxc-apt";
 import { lxcShellPrompt, lxcSshInput, lxcSshProbeInput, lxcSshStateFromOutput } from "@/lib/lxc-ssh";
 import { cn } from "@/lib/utils";
 
@@ -18,7 +18,7 @@ type Props = {
   kind: "vm" | "lxc" | "node";
   vmid?: number;
   cmd?: "upgrade";
-  /** Sent once after the shell prompt is ready (e.g. community-scripts install). */
+  /** Sent once after the shell prompt is ready (e.g. community-scripts install). Upgrade consoles default to apt autoremove. */
   initialInput?: string;
   fill?: boolean;
   onDisconnected?: () => void;
@@ -43,6 +43,8 @@ export function WebConsole({ hostId, node, kind, vmid, cmd, initialInput, fill, 
   const sawOutputRef = useRef(false);
   const initialInputRef = useRef(initialInput);
   const initialSentRef = useRef(false);
+  const upgradeBufRef = useRef("");
+  const upgradeShellRef = useRef(false);
 
   useEffect(() => {
     tRef.current = t;
@@ -54,6 +56,8 @@ export function WebConsole({ hostId, node, kind, vmid, cmd, initialInput, fill, 
   useEffect(() => {
     if (!containerRef.current) return;
     initialSentRef.current = false;
+    upgradeBufRef.current = "";
+    upgradeShellRef.current = false;
     const term = new Terminal({
       cursorBlink: true,
       fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
@@ -74,6 +78,11 @@ export function WebConsole({ hostId, node, kind, vmid, cmd, initialInput, fill, 
     setSshOn(null);
 
     const noteSsh = (chunk: string) => {
+      if (cmd === "upgrade" && !upgradeShellRef.current) {
+        // Only type into the shell pveupgrade opens afterwards, never into a dist-upgrade prompt.
+        upgradeBufRef.current = (upgradeBufRef.current + chunk).slice(-400);
+        if (upgradeBufRef.current.includes(HOST_UPGRADE_SHELL_MARKER)) upgradeShellRef.current = true;
+      }
       if (kind !== "lxc") return;
       if (captureRef.current) sawOutputRef.current = true;
       sshBufRef.current = (sshBufRef.current + chunk).slice(-800);
@@ -165,8 +174,9 @@ export function WebConsole({ hostId, node, kind, vmid, cmd, initialInput, fill, 
     const onResize = () => fit.fit();
     window.addEventListener("resize", onResize);
     const injectTimer = setInterval(() => {
-      const pending = initialInputRef.current?.trim();
+      const pending = (initialInputRef.current ?? (cmd === "upgrade" ? HOST_APT_AUTOREMOVE_LINE : undefined))?.trim();
       if (!pending || initialSentRef.current || ws.readyState !== WebSocket.OPEN) return;
+      if (cmd === "upgrade" && !upgradeShellRef.current) return;
       const buffer = term.buffer.active;
       const row = buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString(true) ?? "";
       if (!lxcShellPrompt(row)) return;

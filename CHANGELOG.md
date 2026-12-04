@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here.
 
+## [Unreleased]
+
+### Changed
+
+- Host updates (System → Updates and the dashboard): once `pveupgrade` has finished and opened its shell, Proxora types `apt autoremove -y` so old kernels and orphaned packages are removed. It is only sent after the "starting shell" line, never into a dist-upgrade prompt.
+
 ## [2.7.5] – 2026-11-26
 
 ### Added
