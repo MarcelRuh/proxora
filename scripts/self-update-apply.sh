@@ -383,8 +383,14 @@ free_docker_space() {
   # Keep the currently running tag so compose does not lose its base mid-update.
   running_tag="$(docker inspect proxora --format '{{index .Config.Image}}' 2>/dev/null | sed -n 's|.*:||p' || true)"
   prune_old_proxora_images ${keep_tag:-} ${running_tag:-}
-  docker image prune -af >/dev/null 2>&1 || true
+  # Only dangling layers by default: images of other stacks on this host stay untouched.
+  docker image prune -f >/dev/null 2>&1 || true
   avail="$(disk_avail_kb)"
+  if [ "${avail:-0}" -lt 2097152 ]; then
+    echo " low disk space (${avail:-?}K) - pruning all unused Docker images as last resort"
+    docker image prune -af >/dev/null 2>&1 || true
+    avail="$(disk_avail_kb)"
+  fi
   echo " disk available: ${avail:-?}K"
   # Keep the install disk small: require ~2.0G free after pruning old Proxora tags
   # (one app image ≈1.5G; pull reuses shared layers when possible).
@@ -695,7 +701,7 @@ if [ -n "${VER:-}" ]; then
   prune_old_proxora_images "$VER"
 fi
 docker builder prune -af >/dev/null 2>&1 || true
-docker image prune -af >/dev/null 2>&1 || true
+docker image prune -f >/dev/null 2>&1 || true
 write_progress 100 done "Update complete"
 mark_update_finished
 echo "==> Done. Proxora should come back shortly."

@@ -4,6 +4,11 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- Compose: `proxora-wireguard` now uses `depends_on` with `restart: true`, so `docker compose restart proxora` (or a recreate through Compose) restarts the WireGuard sidecar in the same step. The updater watchdog stays as a fallback for plain `docker restart proxora`.
+- Self-update cleanup only removes dangling images and old Proxora tags. Unused images from other stacks on the same Docker host are kept; a full `docker image prune -a` only runs as a last resort when less than 2 GB disk space is free.
+
 ## [2.7.6] – 2026-12-04
 
 ### Changed

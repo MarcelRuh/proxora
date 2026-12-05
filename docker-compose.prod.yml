@@ -68,7 +68,10 @@ services:
     volumes:
       - proxora_wireguard:/wireguard
     depends_on:
-      - proxora
+      proxora:
+        condition: service_started
+        # Re-join the new network namespace whenever Compose restarts/recreates proxora.
+        restart: true
 
   proxora-updater:
     image: docker:27.5.1-cli
