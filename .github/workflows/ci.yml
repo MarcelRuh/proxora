@@ -16,10 +16,10 @@ jobs:
       SESSION_SECRET: ci-session-secret-must-be-32-chars!!
       APP_URL: http://localhost:3000
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Shell syntax
-        run: bash -n scripts/install.sh scripts/update.sh scripts/self-update-apply.sh scripts/update-watcher.sh scripts/docker-pull-progress.sh scripts/desktop-updater-smoke.sh scripts/postgres-backup-smoke.sh
-      - uses: actions/setup-node@v4
+        run: bash -n scripts/install.sh scripts/update.sh scripts/self-update-apply.sh scripts/update-watcher.sh scripts/docker-pull-progress.sh scripts/desktop-updater-smoke.sh scripts/postgres-backup-smoke.sh scripts/db-backup.sh
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -45,8 +45,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 17
@@ -56,7 +56,7 @@ jobs:
           if [ -n "$sdkmanager" ]; then
             yes | "$sdkmanager" --licenses >/dev/null || true
           fi
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
         with:
           gradle-version: "8.11.1"
       - name: Decode release keystore
@@ -80,7 +80,7 @@ jobs:
           PROXORA_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           PROXORA_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           PROXORA_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: proxora-android
           path: android/app/build/outputs/apk/release/*.apk
@@ -103,9 +103,9 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -137,7 +137,7 @@ jobs:
         run: |
           npm ci
           npm run build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: proxora-desktop-linux
           path: |
@@ -175,9 +175,9 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -207,7 +207,7 @@ jobs:
         run: |
           npm ci
           npm run build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: proxora-desktop-windows
           path: |
@@ -247,11 +247,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -299,7 +299,7 @@ jobs:
           lipo -info "$bin" | grep -q x86_64
           lipo -info "$bin" | grep -q arm64
           codesign --verify --deep --verbose=2 "$app"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: proxora-desktop-macos
           path: dist-macos/*
@@ -324,7 +324,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Publish latest.json for Tauri updater
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -356,8 +356,8 @@ jobs:
       contents: write
       packages: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
       - name: Image version
         id: ver
         run: |
@@ -366,13 +366,13 @@ jobs:
           else
             echo "tag=ci" >> "$GITHUB_OUTPUT"
           fi
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         if: startsWith(github.ref, 'refs/tags/v')
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: .
           push: ${{ startsWith(github.ref, 'refs/tags/v') }}
@@ -397,7 +397,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Publish GitHub release only after GHCR image exists
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

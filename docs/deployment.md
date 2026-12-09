@@ -13,6 +13,10 @@ Services:
 - `proxora` — Next.js + console proxy (`server/index.ts`)
 - `proxora-wireguard` — userspace WireGuard in the Proxora network namespace
 - `postgres` — application database
+- `proxora-backup` — nightly `pg_dump` of the database into the `proxora_backups` volume
+- `proxora-updater` — runs self-updates on request and keeps the WireGuard sidecar attached
+
+Every service uses Docker's `json-file` log driver with rotation (`max-size: 10m`, `max-file: 3`), so container logs stay below about 30 MB per service.
 
 The entrypoint runs `prisma migrate deploy`, seeds the admin user, then starts the HTTP server on port 3000.
 
@@ -47,6 +51,9 @@ The wget installer prints username and password again in the final summary box. 
 | `PROXORA_UPDATE_SIGNAL_DIR` | Compose | `/update-signal` shared with `proxora-updater` |
 | `PROXORA_REPO` | no | default `MarcelRuh/proxora` |
 | `PROXORA_TELEMETRY` | no | Anonymous GitHub usage ping (`stats` prerelease). Default on in production. Set `0` to disable. |
+| `BACKUP_HOUR` | no | Hour (0–23, container time) after which the nightly dump runs. Default `3`. |
+| `BACKUP_KEEP` | no | Number of daily dumps to keep. Default `7`. |
+| `TZ` | no | Time zone for `BACKUP_HOUR`, e.g. `Europe/Berlin`. Default `UTC`. |
 
 WireGuard lives under **WireGuard** in the sidebar. Each Proxora is a **client of the colleague's WG server** (import their client `.conf`), then you enter **their Proxora IP** and the same **shared secret**. Share your own hosts; they do the reverse. No invite exchange. UDP 51820 is published only on the WG VMs. The sidecar uses MTU 1280 and TCP MSS clamping so Proxmox API payloads fit through the tunnel.
 
@@ -62,4 +69,23 @@ Set `TRUST_PROXY=true` and have the proxy set `X-Real-IP` (or append to `X-Forwa
 
 ## Backups
 
-Dump PostgreSQL regularly. Losing `ENCRYPTION_KEY` makes stored API tokens unrecoverable — back up the key in a secret manager, not in git.
+The `proxora-backup` service dumps the database once a day after `BACKUP_HOUR` (and right after its first start) to `/backups/proxora-YYYY-MM-DD.dump` in the `proxora_backups` volume. Dumps use the `pg_dump` custom format and are checked with `pg_restore --list` before they replace the previous file. The newest `BACKUP_KEEP` dumps are kept. The volume lives outside the install directory, so updates and `git reset` do not touch it.
+
+List the dumps:
+
+```bash
+docker compose -f docker-compose.prod.yml exec proxora-backup ls -lh /backups
+```
+
+Restore a dump (this replaces the current data):
+
+```bash
+docker compose -f docker-compose.prod.yml stop proxora
+docker compose -f docker-compose.prod.yml exec proxora-backup \
+  sh -c 'pg_restore --clean --if-exists --no-owner --no-privileges -d "$PGDATABASE" /backups/proxora-YYYY-MM-DD.dump'
+docker compose -f docker-compose.prod.yml start proxora
+```
+
+The dumps stay on the same Docker host. For off-site copies, copy the volume content elsewhere, e.g. `docker cp proxora-backup:/backups ./proxora-backups`.
+
+Losing `ENCRYPTION_KEY` makes stored API tokens unrecoverable, even with a database dump. Back up the key in a secret manager, not in git.

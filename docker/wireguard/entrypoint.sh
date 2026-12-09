@@ -43,11 +43,13 @@ write_status() {
 }
 
 # Locally generated TCP (Proxora → colleague) must clamp MSS; FORWARD never sees it.
+# The OUTPUT rule matches every outgoing SYN, including the SYN-ACK we send for
+# incoming connections, so both directions are covered. The kernel rejects the
+# TCPMSS target in INPUT (only FORWARD/OUTPUT/POSTROUTING are valid) – adding it
+# there failed every loop and flooded the container log.
 clamp_wg_mss() {
   iptables -t mangle -C OUTPUT -o wg0 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null ||
     iptables -t mangle -A OUTPUT -o wg0 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu || true
-  iptables -t mangle -C INPUT -i wg0 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null ||
-    iptables -t mangle -A INPUT -i wg0 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu || true
 }
 
 apply() {

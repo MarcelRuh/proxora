@@ -4,7 +4,18 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Nightly database backups: the new `proxora-backup` service writes a `pg_dump` to the `proxora_backups` volume every day after `BACKUP_HOUR` (default 3) and keeps the newest `BACKUP_KEEP` dumps (default 7). Each dump is checked with `pg_restore --list` before it is kept. Restore steps are in `docs/deployment.md`.
+- Log rotation for all Compose services (`json-file`, 10 MB × 3 files). Before, Docker kept container logs without a limit.
+
+### Fixed
+
+- WireGuard sidecar: it tried every few seconds to add a TCP MSS rule to the `INPUT` chain, which the kernel does not allow for that target. Each attempt failed and wrote an error to the container log (several MB per day). The rule is gone; the existing `OUTPUT` rule already clamps both directions.
+
 ### Changed
+
+- CI uses the Node 24 releases of the GitHub actions (`checkout`, `setup-node`, `setup-java`, `upload-artifact`, Docker build actions, `setup-gradle` v5).
 
 - Compose: `proxora-wireguard` now uses `depends_on` with `restart: true`, so `docker compose restart proxora` (or a recreate through Compose) restarts the WireGuard sidecar in the same step. The updater watchdog stays as a fallback for plain `docker restart proxora`.
 - Self-update cleanup only removes dangling images and old Proxora tags. Unused images from other stacks on the same Docker host are kept; a full `docker image prune -a` only runs as a last resort when less than 2 GB disk space is free.

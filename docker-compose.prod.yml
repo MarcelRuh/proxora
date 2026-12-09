@@ -1,3 +1,10 @@
+# Applied to every service: Docker's json-file driver keeps logs forever by default.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -13,6 +20,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+    logging: *default-logging
 
   proxora:
     image: ghcr.io/marcelruh/proxora:${PROXORA_VERSION:-2.7.6}
@@ -53,6 +61,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    logging: *default-logging
 
   proxora-wireguard:
     build:
@@ -72,6 +81,7 @@ services:
         condition: service_started
         # Re-join the new network namespace whenever Compose restarts/recreates proxora.
         restart: true
+    logging: *default-logging
 
   proxora-updater:
     image: docker:27.5.1-cli
@@ -96,6 +106,33 @@ services:
     entrypoint: ["sh", "/update-watcher.sh"]
     security_opt:
       - no-new-privileges:true
+    logging: *default-logging
+
+  # Nightly pg_dump into the proxora_backups volume, newest BACKUP_KEEP kept (scripts/db-backup.sh).
+  proxora-backup:
+    image: postgres:16-alpine
+    container_name: proxora-backup
+    restart: unless-stopped
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-proxora}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-proxora}
+      PGDATABASE: ${POSTGRES_DB:-proxora}
+      TZ: ${TZ:-UTC}
+      BACKUP_HOUR: ${BACKUP_HOUR:-3}
+      BACKUP_KEEP: ${BACKUP_KEEP:-7}
+    volumes:
+      - proxora_backups:/backups
+      - ./scripts:/proxora-scripts:ro
+    entrypoint: ["sh", "/proxora-scripts/db-backup.sh"]
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    logging: *default-logging
 
 volumes:
   postgres_data:
@@ -105,3 +142,5 @@ volumes:
     name: proxora_wireguard
   proxora_data:
     name: proxora_data
+  proxora_backups:
+    name: proxora_backups
