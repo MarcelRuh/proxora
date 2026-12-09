@@ -23,7 +23,7 @@ services:
     logging: *default-logging
 
   proxora:
-    image: ghcr.io/marcelruh/proxora:${PROXORA_VERSION:-2.7.6}
+    image: ghcr.io/marcelruh/proxora:${PROXORA_VERSION:-2.7.7}
     build: .
     container_name: proxora
     restart: unless-stopped

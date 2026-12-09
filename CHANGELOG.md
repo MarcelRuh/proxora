@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here.
 
-## [Unreleased]
+## [2.7.7] – 2026-12-09
 
 ### Added
 
@@ -11,12 +11,12 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- Installer: the 2.7.6 release still pinned `PROXORA_VERSION=2.7.5`, so fresh installs and installer re-runs started the 2.7.5 image. It now pins the release version again.
 - WireGuard sidecar: it tried every few seconds to add a TCP MSS rule to the `INPUT` chain, which the kernel does not allow for that target. Each attempt failed and wrote an error to the container log (several MB per day). The rule is gone; the existing `OUTPUT` rule already clamps both directions.
 
 ### Changed
 
 - CI uses the Node 24 releases of the GitHub actions (`checkout`, `setup-node`, `setup-java`, `upload-artifact`, Docker build actions, `setup-gradle` v5).
-
 - Compose: `proxora-wireguard` now uses `depends_on` with `restart: true`, so `docker compose restart proxora` (or a recreate through Compose) restarts the WireGuard sidecar in the same step. The updater watchdog stays as a fallback for plain `docker restart proxora`.
 - Self-update cleanup only removes dangling images and old Proxora tags. Unused images from other stacks on the same Docker host are kept; a full `docker image prune -a` only runs as a last resort when less than 2 GB disk space is free.
 
