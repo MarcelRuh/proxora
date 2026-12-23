@@ -4,9 +4,17 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [2.7.9] – 2026-12-23
+
 ### Changed
 
-- VM, container and clone forms suggest the first available VMID from 253 down to 100. Static IP suggestions also skip occupied addresses and the gateway on the chosen network. Reopening a form refreshes the suggestion. If no match remains, the field stays empty for manual entry.
+- VM, LXC and clone forms now search from VMID 253 down to 100, even when higher IDs are in use. Static IP suggestions also skip known occupied addresses and the gateway on the selected network.
+- If the range is exhausted, the ID field stays empty and explains how to enter an ID manually. IDs 254 and 255 remain reserved. Existing guests keep their IDs.
+
+### Fixed
+
+- Reopening a form refreshes the suggested ID so a recent allocation can be taken into account.
+- The release script now updates the desktop npm lockfile along with the app version.
 
 ## [2.7.8] – 2026-12-23
 

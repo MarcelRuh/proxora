@@ -4,11 +4,12 @@ import { describe, expect, it } from "vitest";
 import { APP_VERSION } from "@/lib/version";
 
 describe("APP_VERSION sync", () => {
-  it("matches package.json version so self-update can land", () => {
-    const pkg = JSON.parse(readFileSync(path.join(process.cwd(), "package.json"), "utf8")) as {
-      version: string;
-    };
-    expect(APP_VERSION).toBe(pkg.version);
+  it.each([".", "desktop"])("keeps the %s npm package and lockfile in sync", (dir) => {
+    const read = (file: string) => JSON.parse(readFileSync(path.join(process.cwd(), dir, file), "utf8"));
+    const lock = read("package-lock.json");
+    expect(read("package.json").version).toBe(APP_VERSION);
+    expect(lock.version).toBe(APP_VERSION);
+    expect(lock.packages[""].version).toBe(APP_VERSION);
   });
 
   it("keeps the Android app versionName in sync", () => {

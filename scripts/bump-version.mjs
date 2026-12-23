@@ -24,11 +24,12 @@ const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
 pkg.version = version;
 write("package.json", `${JSON.stringify(pkg, null, 2)}\n`);
 
-const lockPath = resolve(root, "package-lock.json");
-const lock = JSON.parse(readFileSync(lockPath, "utf8"));
-lock.version = version;
-if (lock.packages?.[""]) lock.packages[""].version = version;
-write("package-lock.json", `${JSON.stringify(lock, null, 2)}\n`);
+for (const file of ["package-lock.json", "desktop/package-lock.json"]) {
+  const lock = JSON.parse(readFileSync(resolve(root, file), "utf8"));
+  lock.version = version;
+  if (lock.packages?.[""]) lock.packages[""].version = version;
+  write(file, `${JSON.stringify(lock, null, 2)}\n`);
+}
 
 write(
   "lib/version.ts",
