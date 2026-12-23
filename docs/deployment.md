@@ -37,6 +37,14 @@ The wget installer prints username and password again in the final summary box. 
 
 Self-update cleanup only considers numbered release images in `ghcr.io/marcelruh/proxora`. The running image and target version are retained while the new version is being prepared. If less than 2 GiB remains free after cleanup, free space on the installation disk and retry. The updater leaves stopped containers, build caches and unrelated images alone.
 
+**Before upgrading from 2.7.9 or earlier**, move any manual database dumps and other personal files outside the installation directory. The old updater runs during this upgrade and can still remove these files. The automatic backup volume is separate.
+
+An update resets the tracked files in the install directory to the release and removes unknown files inside the release's own folders (`app/`, `docker/`, `scripts/` and so on). Everything else at the top level, such as `proxora-backups/`, SQL dumps or override files, stays. Keep your own files out of the release folders.
+
+A running update refreshes `.proxora-update.lock/heartbeat` every 15 seconds. If the updater is killed (host reboot, `docker kill`), the lock expires after two minutes, the app reports the interrupted update, and you can start it again. Locks left by versions without a heartbeat expire after one hour.
+
+If a stack update fails, inspect the Compose logs before retrying. When the deployed Proxora container already uses the new release image, the updater records that version in `.env` even if another service failed. This avoids starting an older app against a migrated database. Otherwise, a failed update leaves the previous version pin in place.
+
 ## Environment
 
 | Variable | Required | Notes |

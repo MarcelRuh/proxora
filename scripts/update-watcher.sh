@@ -38,14 +38,44 @@ updater_running() {
   docker ps --filter "name=^${UPDATER_NAME}$" --filter "status=running" --format "{{.Names}}" 2>/dev/null | grep -qx "$UPDATER_NAME"
 }
 
+# True while $1 was touched within the last $2 seconds. Same check as in
+# self-update-apply.sh.
+touched_within() {
+  touched="$(stat -c %Y "$1" 2>/dev/null)" || return 1
+  age=$(($(date +%s) - touched))
+  [ "$age" -lt "$2" ] && [ "$age" -gt "-$2" ]
+}
+
+# A killed updater (reboot, OOM, docker kill) leaves its lock behind. Only a
+# recent heartbeat counts; the next run of the apply script clears the lock.
+apply_lock_live() {
+  if [ -f "${APPLY_LOCK}/heartbeat" ]; then
+    touched_within "${APPLY_LOCK}/heartbeat" 120
+  else
+    # Written by a version without heartbeat.
+    touched_within "$APPLY_LOCK" 3600
+  fi
+}
+
 apply_busy() {
-  updater_running || [ -d "$APPLY_LOCK" ]
+  updater_running || apply_lock_live
+}
+
+# The app only shows a failed update once the progress file says so.
+report_killed_update() {
+  file="${SIGNAL_DIR}/.proxora-update-progress"
+  [ -d "$APPLY_LOCK" ] && [ -f "$file" ] || return 0
+  if grep -Eq '^step=(done|error)$' "$file"; then return 0; fi
+  percent="$(sed -n 's/^percent=\([0-9][0-9]*\).*/\1/p' "$file" | head -1)"
+  echo "==> Update was interrupted" >&2
+  printf 'percent=%s\nstep=error\ndetail=%s\n' "${percent:-0}" "Update interrupted. Please start it again." > "$file"
 }
 
 sync_lock() {
   if apply_busy; then
     : > "$LOCK"
   else
+    report_killed_update
     rm -f "$LOCK"
   fi
 }
@@ -92,12 +122,15 @@ ts_num() {
 wg_stale() {
   app="$(docker inspect -f '{{.State.Running}} {{.Id}} {{.State.StartedAt}}' "$APP_NAME" 2>/dev/null)" || return 1
   wg="$(docker inspect -f '{{.State.Running}} {{.HostConfig.NetworkMode}} {{.State.StartedAt}}' "$WG_NAME" 2>/dev/null)" || return 1
-  set -- $app
-  [ "$1" = "true" ] || return 1
-  app_id="$2"; app_started="$(ts_num "$3")"
-  set -- $wg
-  [ "$1" = "true" ] || return 1
-  wg_mode="$2"; wg_started="$(ts_num "$3")"
+  read -r app_running app_id app_time <<EOF
+$app
+EOF
+  read -r wg_running wg_mode wg_time <<EOF
+$wg
+EOF
+  [ "$app_running" = "true" ] && [ -n "$app_id" ] && [ "$wg_running" = "true" ] || return 1
+  app_started="$(ts_num "$app_time")"
+  wg_started="$(ts_num "$wg_time")"
   case "$wg_mode" in
     container:*) ;;
     *) return 1 ;;

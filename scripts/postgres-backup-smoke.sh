@@ -28,7 +28,23 @@ fi
 
 PG_SERVICE="${PG_SERVICE:-postgres}"
 DUMP_FILE="$(mktemp "${TMPDIR:-/tmp}/proxora-pg-smoke.XXXXXX.sql")"
-trap 'rm -f "$DUMP_FILE"' EXIT
+SMOKE_DB="proxora_smoke_${$}_${RANDOM}"
+created=0
+drop_smoke_db() {
+  "${COMPOSE[@]}" exec -T "$PG_SERVICE" \
+    psql -U "${POSTGRES_USER:-proxora}" -d postgres -v ON_ERROR_STOP=1 \
+    -c "DROP DATABASE IF EXISTS ${SMOKE_DB};" >/dev/null
+}
+cleanup() {
+  rm -f "$DUMP_FILE"
+  if [[ "$created" == 1 ]]; then
+    drop_smoke_db || echo "Could not remove temporary database $SMOKE_DB" >&2
+  fi
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 echo "==> Dumping Proxora Postgres via ${PG_SERVICE}"
 "${COMPOSE[@]}" exec -T "$PG_SERVICE" \
@@ -46,12 +62,21 @@ if ! grep -qE 'CREATE TABLE|CREATE SCHEMA' "$DUMP_FILE"; then
 fi
 echo "ok: dump ${bytes} bytes"
 
-SMOKE_DB="proxora_smoke_$$"
 echo "==> Restoring into throwaway database ${SMOKE_DB}"
+# Bash delivers a pending signal just after the foreground CREATE finishes.
+# Record ownership before honoring it, without dropping an existing database.
+interrupted=0
+trap 'interrupted=129' HUP
+trap 'interrupted=130' INT
+trap 'interrupted=143' TERM
 "${COMPOSE[@]}" exec -T "$PG_SERVICE" \
   psql -U "${POSTGRES_USER:-proxora}" -d postgres -v ON_ERROR_STOP=1 \
-  -c "DROP DATABASE IF EXISTS ${SMOKE_DB};" \
   -c "CREATE DATABASE ${SMOKE_DB};"
+created=1
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+if (( interrupted )); then exit "$interrupted"; fi
 
 "${COMPOSE[@]}" exec -T "$PG_SERVICE" \
   psql -U "${POSTGRES_USER:-proxora}" -d "$SMOKE_DB" -v ON_ERROR_STOP=1 <"$DUMP_FILE" >/dev/null
@@ -66,8 +91,7 @@ if [[ -z "$tables" || "$tables" -lt 1 ]]; then
 fi
 echo "ok: restore has ${tables} public tables"
 
-"${COMPOSE[@]}" exec -T "$PG_SERVICE" \
-  psql -U "${POSTGRES_USER:-proxora}" -d postgres -v ON_ERROR_STOP=1 \
-  -c "DROP DATABASE IF EXISTS ${SMOKE_DB};" >/dev/null
+drop_smoke_db
+created=0
 
 echo "==> Postgres backup/restore smoke OK"

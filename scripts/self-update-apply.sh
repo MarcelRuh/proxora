@@ -18,13 +18,6 @@ SIGNAL_DIR="${PROXORA_UPDATE_SIGNAL_DIR:-}"
 PULL_TIMEOUT_SEC="${PROXORA_PULL_TIMEOUT_SEC:-900}"
 BUILD_TIMEOUT_SEC="${PROXORA_BUILD_TIMEOUT_SEC:-900}"
 UP_TIMEOUT_SEC="${PROXORA_UP_TIMEOUT_SEC:-600}"
-rm -f "$PROGRESS_FILE"
-# Drop leftover compose logs so the UI cannot reuse a previous "Healthy"/94% tail.
-rm -f "$COMPOSE_LOG_FILE"
-if [ -n "$SIGNAL_DIR" ] && [ -d "$SIGNAL_DIR" ]; then
-  rm -f "${SIGNAL_DIR}/.proxora-update-progress"
-  rm -f "${SIGNAL_DIR}/.proxora-update-compose.log"
-fi
 
 mirror_progress() {
   if [ -n "$SIGNAL_DIR" ] && [ -d "$SIGNAL_DIR" ] && [ -f "$PROGRESS_FILE" ]; then
@@ -32,47 +25,104 @@ mirror_progress() {
   fi
 }
 
-# Exclusive lock via mkdir. Clear only when the recorded pid is gone.
-acquire_update_lock() {
-  if mkdir "$LOCK_DIR" 2>/dev/null; then
-    printf '%s\n' "$$" > "${LOCK_DIR}/pid"
-    return 0
-  fi
-  old_pid=""
-  if [ -f "${LOCK_DIR}/pid" ]; then
-    old_pid="$(tr -d '[:space:]' < "${LOCK_DIR}/pid" 2>/dev/null || true)"
-  fi
-  if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
-    return 1
-  fi
-  echo "==> Clearing stale update lock"
-  rm -rf "$LOCK_DIR"
-  if mkdir "$LOCK_DIR" 2>/dev/null; then
-    printf '%s\n' "$$" > "${LOCK_DIR}/pid"
-    return 0
-  fi
-  return 1
+# True while $1 was touched within the last $2 seconds. A timestamp from the
+# future (clock corrected after a reboot) counts as old. Same check as in
+# update-watcher.sh.
+touched_within() {
+  touched="$(stat -c %Y "$1" 2>/dev/null)" || return 1
+  age=$(($(date +%s) - touched))
+  [ "$age" -lt "$2" ] && [ "$age" -gt "-$2" ]
 }
+
+# A running update refreshes its heartbeat every 15 s. The PID alone proves
+# nothing: the host and the updater containers cannot see each other's processes,
+# and every updater container starts this script with the same small PID.
+update_lock_live() {
+  if [ -f "${LOCK_DIR}/heartbeat" ]; then
+    touched_within "${LOCK_DIR}/heartbeat" 120
+    return
+  fi
+  # A second process can observe mkdir before the owner has written either file.
+  if [ ! -s "${LOCK_DIR}/pid" ]; then
+    touched_within "$LOCK_DIR" 120
+    return
+  fi
+  # Written by a version without heartbeat.
+  old_pid="$(tr -d '[:space:]' < "${LOCK_DIR}/pid" 2>/dev/null || true)"
+  [ -n "$old_pid" ] && [ "$old_pid" != "$$" ] && kill -0 "$old_pid" 2>/dev/null \
+    && touched_within "$LOCK_DIR" 3600
+}
+
+# Exclusive lock via mkdir.
+acquire_update_lock() (
+  # Serialize stale-lock takeover where flock is available. Drop the descriptor
+  # before starting child processes. The heartbeat works across PID namespaces.
+  if command -v flock >/dev/null 2>&1; then flock -n 9 || return 1; fi
+  if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+    if update_lock_live; then return 1; fi
+    echo "==> Clearing stale update lock"
+    rm -rf "$LOCK_DIR"
+    mkdir "$LOCK_DIR" 2>/dev/null || return 1
+  fi
+  : > "${LOCK_DIR}/heartbeat"
+  printf '%s\n' "$$" > "${LOCK_DIR}/pid"
+) 9< "$INSTALL_DIR"
 if ! acquire_update_lock; then
-  echo "ERROR: another Proxora update is already running" >&2
-  printf 'percent=%s\nstep=%s\ndetail=%s\n' 0 error "Update already running" > "$PROGRESS_FILE"
-  mirror_progress
+  # The progress files belong to the running update, so leave them alone.
+  echo "ERROR: another Proxora update is already running (after a crash, retry in 2 minutes)" >&2
   exit 1
 fi
+# Ends with this script, even after kill -9, so an abandoned lock expires.
+(while kill -0 "$$" 2>/dev/null && touch "${LOCK_DIR}/heartbeat"; do sleep 15; done) </dev/null >/dev/null 2>&1 &
+HEARTBEAT_PID=$!
+TMP=""
 UPDATE_FINISHED=0
+cmd_pid=""
+watch_pid=""
+up_attempted=0
 mark_update_finished() { UPDATE_FINISHED=1; }
 on_exit() {
   rc=$?
-  if [ "$UPDATE_FINISHED" -ne 1 ] && [ -f "$PROGRESS_FILE" ]; then
-    step="$(sed -n 's/^step=\(.*\)$/\1/p' "$PROGRESS_FILE" | head -1)"
-    if [ "$step" != "done" ] && [ "$step" != "error" ]; then
-      printf 'percent=%s\nstep=%s\ndetail=%s\n' "${rc:-1}" error "Update aborted (exit ${rc})" > "$PROGRESS_FILE"
-      mirror_progress
+  trap '' HUP INT TERM
+  # The lock covers both the driver and the process that is changing the stack.
+  if [ -n "$watch_pid" ]; then
+    kill "$watch_pid" 2>/dev/null || true
+    wait "$watch_pid" 2>/dev/null || true
+  fi
+  if [ -n "$cmd_pid" ]; then
+    if kill -0 "$cmd_pid" 2>/dev/null; then kill_tree "$cmd_pid"; fi
+    wait "$cmd_pid" 2>/dev/null || true
+  fi
+  # Compose may have replaced the app before a different service failed.
+  # Keep the error visible but avoid rolling back the app on the next manual up.
+  if [ "$up_attempted" = 1 ]; then
+    actual_image="$(docker inspect -f '{{.Config.Image}}' proxora 2>/dev/null || true)"
+    if [ "$actual_image" = "$IMAGE_REF" ]; then
+      pin_env_version || echo "ERROR: could not persist the deployed version" >&2
     fi
   fi
-  rm -rf "$LOCK_DIR"
+  if [ "$UPDATE_FINISHED" -ne 1 ]; then
+    step="$(sed -n 's/^step=\(.*\)$/\1/p' "$PROGRESS_FILE" 2>/dev/null | head -1)"
+    if [ "$step" != "done" ] && [ "$step" != "error" ]; then
+      write_progress 0 error "Update aborted (exit ${rc})" || true
+    fi
+  fi
+  kill "$HEARTBEAT_PID" 2>/dev/null || true
+  rm -rf "$LOCK_DIR" ${TMP:+"$TMP"}
 }
 trap on_exit EXIT
+# Without these, sh dies on a signal (closed SSH session, docker stop) and skips on_exit.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+rm -f "$PROGRESS_FILE"
+# Drop leftover compose logs so the UI cannot reuse a previous "Healthy"/94% tail.
+rm -f "$COMPOSE_LOG_FILE"
+if [ -n "$SIGNAL_DIR" ] && [ -d "$SIGNAL_DIR" ]; then
+  rm -f "${SIGNAL_DIR}/.proxora-update-progress"
+  rm -f "${SIGNAL_DIR}/.proxora-update-compose.log"
+fi
 
 write_progress() {
   percent="$1"
@@ -129,17 +179,17 @@ phase_log_tail() {
 }
 
 kill_tree() {
-  pid="$1"
-  if [ -z "$pid" ]; then return 0; fi
+  # Positional parameters are scoped to this recursive call, shell variables are global.
+  if [ -z "$1" ]; then return 0; fi
   # Children first (compose plugin / docker pull). BusyBox/procps pgrep preferred.
   if command -v pgrep >/dev/null 2>&1; then
-    for child in $(pgrep -P "$pid" 2>/dev/null || true); do
+    for child in $(pgrep -P "$1" 2>/dev/null || true); do
       kill_tree "$child"
     done
   fi
-  kill "$pid" 2>/dev/null || true
+  kill "$1" 2>/dev/null || true
   sleep 1
-  kill -9 "$pid" 2>/dev/null || true
+  kill -9 "$1" 2>/dev/null || true
 }
 
 wait_pid_timeout() {
@@ -234,16 +284,17 @@ run_watched() {
   timeout_sec="$2"
   label="$3"
   shift 3
+  case "$phase" in up|fullbuild) up_attempted=1 ;; esac
   "$@" >> "$TMP/compose.log" 2>&1 &
   cmd_pid=$!
   watch_compose_log "$cmd_pid" "$TMP/compose.log" "$phase" &
   watch_pid=$!
-  set +e
-  wait_pid_timeout "$cmd_pid" "$timeout_sec" "$label"
-  cmd_rc=$?
-  set -e
+  cmd_rc=0
+  wait_pid_timeout "$cmd_pid" "$timeout_sec" "$label" || cmd_rc=$?
+  cmd_pid=""
   kill "$watch_pid" 2>/dev/null || true
   wait "$watch_pid" 2>/dev/null || true
+  watch_pid=""
   return "$cmd_rc"
 }
 
@@ -447,7 +498,9 @@ sync_via_git() {
   git config --global --add safe.directory "$INSTALL_DIR" >/dev/null 2>&1 || true
   git -C "$INSTALL_DIR" remote get-url origin >/dev/null 2>&1 || git -C "$INSTALL_DIR" remote add origin "$CLONE_URL" >/dev/null 2>&1 || true
   git -C "$INSTALL_DIR" remote set-url origin "$CLONE_URL" >/dev/null 2>&1 || true
-  git -C "$INSTALL_DIR" fetch --force --depth 1 origin "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
+  # set -e is off in here (called as a condition). Without the explicit returns a
+  # failed fetch would leave the old source in place and still count as synced.
+  git -C "$INSTALL_DIR" fetch --force --depth 1 origin "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}" || return 1
   REMOTE="$(git -C "$INSTALL_DIR" rev-parse "${RELEASE_TAG}" 2>/dev/null || git -C "$INSTALL_DIR" rev-parse FETCH_HEAD)"
   if [ -z "${REMOTE:-}" ]; then
     echo "ERROR: fetch did not return a revision" >&2
@@ -455,15 +508,12 @@ sync_via_git() {
   fi
   echo "==> Local changes that will be overwritten (except .env / data / progress files):"
   git -C "$INSTALL_DIR" status --porcelain --untracked-files=no | grep -vE '^\s*\.env$|^\s*\.proxora-' || true
-  git -C "$INSTALL_DIR" reset --hard "$REMOTE"
-  git -C "$INSTALL_DIR" clean -fd \
-    -e .env \
-    -e data \
-    -e data/ \
-    -e .proxora-revision \
-    -e .proxora-update-progress \
-    -e .proxora-update-compose.log \
-    -e .proxora-update.lock
+  git -C "$INSTALL_DIR" reset --hard "$REMOTE" || return 1
+  # Remove leftover source only inside the folders of the release. Anything else in
+  # the install folder (database dumps, override files) belongs to the operator.
+  git -C "$INSTALL_DIR" ls-tree -d --name-only HEAD | while read -r dir; do
+    git -C "$INSTALL_DIR" clean -fd -e .env -e data -- "$dir"
+  done
   echo " git reset to $REMOTE ($RELEASE_TAG)"
 }
 
@@ -486,7 +536,6 @@ sync_via_tarball() {
 }
 
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP" "$LOCK_DIR"' EXIT
 
 if [ "$SKIP_COMPOSE" != "1" ]; then
   free_docker_space 6 "${RELEASE_TAG#v}"
@@ -515,7 +564,7 @@ if [ "$SKIP_COMPOSE" = "1" ]; then
     printf '%s\n' "$SHA" > "${SIGNAL_DIR}/.proxora-revision"
   fi
   echo " wrote .proxora-revision"
-  write_progress 100 done "Files updated"
+  write_progress 100 "done" "Files updated"
   mark_update_finished
   echo "==> Done. Restart Proxora if it does not hot-reload."
   exit 0
@@ -528,13 +577,7 @@ write_progress 28 build "Stack update starting"
 cd "$INSTALL_DIR"
 sync_app_url_if_localhost "${INSTALL_DIR}/.env"
 VER="$(sed -n 's/^  "version": "\([^"]*\)".*/\1/p' package.json | head -1)"
-# Pin PROXORA_VERSION for compose interpolation, but only write .env after the
-# target image is actually present — otherwise a missing GHCR tag leaves the
-# install pinned ahead of the running container.
-PREV_PROXORA_VERSION=""
-if [ -f .env ]; then
-  PREV_PROXORA_VERSION="$(sed -n 's/^PROXORA_VERSION=//p' .env | head -1)"
-fi
+# Compose reads the target version from this process. Persist only after up succeeds.
 if [ -n "$VER" ]; then
   export PROXORA_VERSION="$VER"
 fi
@@ -549,10 +592,6 @@ if [ -f docker-compose.prod.yml ]; then COMPOSE_FILE="docker-compose.prod.yml"; 
 : > "$TMP/compose.log"
 fail_compose() {
   reason="$1"
-  # Roll back the in-memory pin; .env is only written after a successful pull.
-  if [ -n "${PREV_PROXORA_VERSION}" ]; then
-    export PROXORA_VERSION="$PREV_PROXORA_VERSION"
-  fi
   cp "$TMP/compose.log" "$COMPOSE_LOG_FILE" 2>/dev/null || true
   if [ -n "$SIGNAL_DIR" ] && [ -d "$SIGNAL_DIR" ]; then
     cp "$TMP/compose.log" "${SIGNAL_DIR}/.proxora-update-compose.log" 2>/dev/null || true
@@ -566,9 +605,9 @@ fail_compose() {
 pin_env_version() {
   if [ -z "$VER" ] || [ ! -f .env ]; then return 0; fi
   if grep -q '^PROXORA_VERSION=' .env; then
-    sed -i "s|^PROXORA_VERSION=.*|PROXORA_VERSION=${VER}|" .env
+    sed -i "s|^PROXORA_VERSION=.*|PROXORA_VERSION=${VER}|" .env || return 1
   else
-    printf 'PROXORA_VERSION=%s\n' "$VER" >> .env
+    printf 'PROXORA_VERSION=%s\n' "$VER" >> .env || return 1
   fi
   export PROXORA_VERSION="$VER"
 }
@@ -600,7 +639,6 @@ ensure_wireguard_image() {
 }
 
 if [ "${PROXORA_BUILD:-0}" = "1" ]; then
-  pin_env_version
   set +e
   run_watched fullbuild "$UP_TIMEOUT_SEC" "compose up --build" \
     docker compose -f "$COMPOSE_FILE" up -d --build --remove-orphans
@@ -613,8 +651,11 @@ else
   set +e
   if [ -f "$PULL_SCRIPT" ]; then
     # Real layer progress → progress file; also tee into compose log.
-    sh "$PULL_SCRIPT" "$IMAGE_REF" "$PROGRESS_FILE" >> "$TMP/compose.log" 2>&1
+    sh "$PULL_SCRIPT" "$IMAGE_REF" "$PROGRESS_FILE" >> "$TMP/compose.log" 2>&1 &
+    cmd_pid=$!
+    wait_pid_timeout "$cmd_pid" "$PULL_TIMEOUT_SEC" "image pull"
     PULL_RC=$?
+    cmd_pid=""
   else
     run_watched pull "$PULL_TIMEOUT_SEC" "image pull" \
       docker compose --progress=plain -f "$COMPOSE_FILE" pull proxora
@@ -632,7 +673,6 @@ else
     fail_compose "Image ${IMAGE_REF} is not on GHCR yet (CI still publishing). Wait a few minutes and retry."
   fi
   if [ "$PULL_OK" -eq 1 ]; then
-    pin_env_version
     write_progress 78 pull "App image ready"
     ensure_wireguard_image
     write_progress 82 pull "Image ready"
@@ -643,7 +683,6 @@ else
     set -e
   else
     echo "==> Image pull failed (exit ${PULL_RC}), building locally" >> "$TMP/compose.log"
-    pin_env_version
     write_progress 40 buildWeb "Pull failed — building locally"
     set +e
     run_watched fullbuild "$UP_TIMEOUT_SEC" "compose up --build" \
@@ -672,6 +711,8 @@ if [ "${COMPOSE_RC:-1}" -ne 0 ]; then
   fail_compose "${err:-Compose rebuild failed}"
 fi
 
+pin_env_version
+up_attempted=0
 echo "==> Reattaching WireGuard to the new Proxora network"
 if docker image inspect proxora-proxora-wireguard:latest >/dev/null 2>&1 \
   || docker image inspect proxora-proxora-wireguard >/dev/null 2>&1; then
@@ -690,6 +731,6 @@ write_progress 96 finalize "Revision saved"
 if [ -n "${VER:-}" ]; then
   prune_old_proxora_images "$VER"
 fi
-write_progress 100 done "Update complete"
+write_progress 100 "done" "Update complete"
 mark_update_finished
 echo "==> Done. Proxora should come back shortly."
