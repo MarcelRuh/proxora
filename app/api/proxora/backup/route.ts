@@ -18,6 +18,7 @@ export const GET = apiRoute("proxora.update", async (_req, session) => {
   return new NextResponse(new Uint8Array(dump), {
     status: 200,
     headers: {
+      "Cache-Control": "private, no-store",
       "Content-Type": "application/sql; charset=utf-8",
       "Content-Disposition": `attachment; filename="proxora-${stamp}.sql"`,
     },

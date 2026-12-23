@@ -18,27 +18,23 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Shell syntax
-        run: bash -n scripts/install.sh scripts/update.sh scripts/self-update-apply.sh scripts/update-watcher.sh scripts/docker-pull-progress.sh scripts/desktop-updater-smoke.sh scripts/postgres-backup-smoke.sh scripts/db-backup.sh
+        run: |
+          for script in scripts/*.sh docker/*.sh docker/wireguard/*.sh; do
+            case "$(head -n 1 "$script")" in
+              *bash*) bash -n "$script" ;;
+              *) sh -n "$script" ;;
+            esac
+          done
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx prisma generate
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
       - name: Production build
-        run: |
-          # next/font/google under Turbopack sometimes fails to resolve a font file at random.
-          # Retry with a clean .next, otherwise the cached failure repeats instantly.
-          for attempt in 1 2 3 4; do
-            npm run build && exit 0
-            echo "::warning::Production build attempt ${attempt} of 4 failed"
-            rm -rf .next
-            if [ "$attempt" -lt 4 ]; then sleep 10; fi
-          done
-          exit 1
+        run: npm run build
 
   android:
     runs-on: ubuntu-latest

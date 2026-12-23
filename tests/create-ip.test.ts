@@ -6,6 +6,7 @@ import {
   guestIpFromVmid,
   ipv4Host,
   networksForHost,
+  nextStaticVmid,
   parseGuestConfigIps,
   parseLxcInterfaceIps,
   resolveGuestNetworks,
@@ -22,7 +23,15 @@ describe("guest IP from VMID", () => {
     expect(guestIpFromVmid("192.168.2.0", 100)).toBe("192.168.2.100");
   });
 
-  it("rejects octets outside 1–254", () => {
+  it("skips gateway and host IPs even with no guests", () => {
+    const net = { id: "10.0.0.0", prefix: 24, gateway: "10.0.0.101" };
+    expect(nextStaticVmid([], ["10.0.0.100"], net.id, [net])).toBe(102);
+    expect(nextStaticVmid([252], ["10.0.0.253"], net.id, [net])).toBe(256);
+  });
+
+  it("does not derive an IP from reserved IDs or IDs outside the octet range", () => {
+    expect(guestIpFromVmid(DEFAULT_GUEST_NETWORK, 254)).toBeNull();
+    expect(guestCidrFromVmid(DEFAULT_GUEST_NETWORK, 256)).toBe("");
     expect(guestIpFromVmid("192.168.178.0", 0)).toBeNull();
     expect(guestIpFromVmid("192.168.178.0", 255)).toBeNull();
     expect(guestCidrFromVmid("192.168.178.0", 300)).toBe("");

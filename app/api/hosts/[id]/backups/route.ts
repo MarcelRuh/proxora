@@ -16,7 +16,8 @@ import {
 } from "@/server/services/backup-service";
 import { enqueueRestoreJob } from "@/server/services/restore-jobs";
 import { ForbiddenError, NotFoundError, ValidationError } from "@/lib/errors";
-import { lookupGuestName } from "@/server/notifications/guest-name";
+import { lookupGuestName, lookupGuestStatus, pickGuestName } from "@/server/notifications/guest-name";
+import { isReservedRestoreTarget } from "@/lib/next-vmid";
 import { notifyTopic } from "@/server/notifications/dispatch";
 import { backupPermissionForAction, userHasPermission } from "@/lib/permissions";
 import { TASK_TIMEOUT, isUpid, waitUpid } from "@/server/proxmox/task-wait";
@@ -154,10 +155,15 @@ export const POST = apiRoute(
       }
       case "restore": {
         assertVolidAccess(session.user, params.id, body.volid);
-        if (isGuestScoped(session.user) && !canAccessVmid(session.user, params.id, body.vmid, parseBackupVolid(body.volid).kind)) {
+        const backup = parseBackupVolid(body.volid);
+        if (isGuestScoped(session.user) && !canAccessVmid(session.user, params.id, body.vmid, backup.kind)) {
           throw new NotFoundError("Guest not found");
         }
-        notifyName = (await lookupGuestName(client, body.node, body.vmid)) || parseBackupVolid(body.volid).filename;
+        const target = await lookupGuestStatus(client, body.node, body.vmid);
+        if (isReservedRestoreTarget(body.vmid, backup.vmid, Boolean(target))) {
+          throw new ValidationError(`VMID ${body.vmid} ist reserviert und für neue Gäste gesperrt`);
+        }
+        notifyName = pickGuestName(target) || backup.filename;
         notifyId = String(body.vmid);
         notifyNode = body.node;
         const jobId = enqueueRestoreJob({

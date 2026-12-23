@@ -66,10 +66,10 @@ Adding a host runs:
 | ZFS | GET | `/nodes/{node}/disks/zfs` |
 | APT list | GET | `/nodes/{node}/apt/update` |
 | APT refresh | POST | `/nodes/{node}/apt/update` |
-| Node upgrade shell | POST | `/nodes/{node}/termproxy` with `cmd=upgrade` |
+| Node upgrade shell | POST | `/nodes/{node}/termproxy` (plain shell with console access, `cmd=upgrade` for upgrade-only grants) |
 | Tasks | GET | `/nodes/{node}/tasks` |
 
-Proxmox VE has no unattended `POST /apt/upgrade`. Package lists use the APT API; applying updates opens the same interactive node shell as the PVE GUI (`root@pam`).
+Package lists use the APT API. Refresh them before upgrading. With both upgrade and console rights, the console sends `apt dist-upgrade && apt autoremove -y` once at the root prompt. Confirm the upgrade interactively. The plain shell does not show the package age or reboot reminders of `pveupgrade`. Without console access on either side, the built-in upgrade still runs without automatic cleanup.
 
 ## Errors
 

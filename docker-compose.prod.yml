@@ -76,6 +76,9 @@ services:
       - "c 10:200 rwm"
     volumes:
       - proxora_wireguard:/wireguard
+      # Pull-based updates reuse the sidecar image. Run the script from the installed release.
+      - ./docker/wireguard/entrypoint.sh:/proxora-wireguard.sh:ro
+    entrypoint: ["/bin/sh", "/proxora-wireguard.sh"]
     depends_on:
       proxora:
         condition: service_started

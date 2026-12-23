@@ -204,7 +204,8 @@ export const POST = apiRoute("vm.view", async (req, session, params) => {
         }
         break;
       case "clone":
-        if (body.newid) await assertGuestIdentityFree(host, body.newid);
+        if (!body.newid) throw new ValidationError("Zum Klonen ist eine neue VMID erforderlich");
+        await assertGuestIdentityFree(host, body.newid);
         result = await vm.clone(node, vmid, { newid: body.newid, name: body.name, full: 1 });
         break;
       case "migrate": {

@@ -60,6 +60,14 @@ describe("create options merge", () => {
     expect(merged?.templates[0]?.volid).toBe("local:vztmpl/new.tar.zst");
   });
 
+  it("updates the suggestion from the selected network without another lookup", () => {
+    const identity = { usedIps: ["192.168.178.253"], usedVmids: [252], nextid: 256 };
+    expect(mergeCreateOptions(shell, undefined, identity, "192.168.178.0")?.nextid).toBe(256);
+    expect(mergeCreateOptions(shell, undefined, identity, "192.168.1.0")?.nextid).toBe(253);
+    expect(mergeCreateOptions(shell, undefined, undefined, "192.168.1.0")?.nextid).toBe(101);
+    expect(nextAutoVmid(250, 256, 253)).toBe(250);
+  });
+
   it("keeps the auto VMID in sync, but not a manual edit", () => {
     expect(nextAutoVmid(0, 101, 0)).toBe(101);
     expect(nextAutoVmid(101, 102, 101)).toBe(102);

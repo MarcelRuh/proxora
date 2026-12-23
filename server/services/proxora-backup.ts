@@ -26,6 +26,7 @@ export async function dumpProxoraPostgres(): Promise<Buffer> {
     const child = spawn(
       "pg_dump",
       [
+        "--no-password",
         "--no-owner",
         "--no-privileges",
         "--clean",
@@ -40,7 +41,7 @@ export async function dumpProxoraPostgres(): Promise<Buffer> {
         db.database,
       ],
       {
-        env: { ...process.env, PGPASSWORD: db.password },
+        env: { ...process.env, PGPASSWORD: db.password, PGCONNECT_TIMEOUT: "10" },
       },
     );
     const chunks: Buffer[] = [];

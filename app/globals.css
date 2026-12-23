@@ -1,5 +1,9 @@
 @import "tailwindcss";
 @import "@xterm/xterm/css/xterm.css";
+@import "@fontsource-variable/inter/index.css";
+@import "@fontsource-variable/orbitron/index.css";
+@import "@fontsource-variable/jetbrains-mono/index.css";
+@import "@fontsource-variable/source-serif-4/index.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -64,6 +68,11 @@
   --ui-shell-gap: 0px;
   --ui-sidebar-radius: 0;
   --ui-main-radius: 0;
+  --font-inter: "Inter Variable", system-ui, sans-serif;
+  --font-orbitron: "Orbitron Variable", system-ui, sans-serif;
+  --font-jetbrains: "JetBrains Mono Variable", ui-monospace, monospace;
+  --font-mono: var(--font-jetbrains);
+  --font-serif: "Source Serif 4 Variable", Georgia, serif;
   --font-sans: var(--font-inter);
   --font-display: var(--font-orbitron);
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -106,7 +115,7 @@
   --color-warning: var(--warning);
   --color-danger: var(--danger);
   --font-sans: var(--font-inter);
-  --font-mono: var(--font-mono);
+  --font-mono: var(--font-jetbrains);
   --font-display: var(--font-orbitron);
   --radius-lg: 0.5rem;
   --radius-md: 0.35rem;

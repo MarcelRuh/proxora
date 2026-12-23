@@ -9,15 +9,16 @@ type GuestLookupClient = {
   lxc: { status: (node: string, vmid: number) => Promise<Record<string, unknown>> };
 };
 
+export async function lookupGuestStatus(client: GuestLookupClient, node: string, vmid: number) {
+  if (!Number.isFinite(vmid) || vmid <= 0 || !node) return null;
+  const qemu = await client.vms.status(node, vmid).catch(() => null);
+  return qemu ?? client.lxc.status(node, vmid).catch(() => null);
+}
+
 export async function lookupGuestName(
   client: GuestLookupClient,
   node: string,
   vmid: number,
 ): Promise<string | undefined> {
-  if (!Number.isFinite(vmid) || vmid <= 0 || !node) return undefined;
-  const qemu = await client.vms.status(node, vmid).catch(() => null);
-  const fromVm = pickGuestName(qemu);
-  if (fromVm) return fromVm;
-  const lxc = await client.lxc.status(node, vmid).catch(() => null);
-  return pickGuestName(lxc);
+  return pickGuestName(await lookupGuestStatus(client, node, vmid));
 }

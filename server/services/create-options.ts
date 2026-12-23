@@ -1,4 +1,4 @@
-import { guestIpFromVmid, type GuestIpNetwork } from "@/lib/create-ip";
+import { DEFAULT_GUEST_NETWORK, nextStaticVmid, type GuestIpNetwork } from "@/lib/create-ip";
 import { nextVmidAboveHighest } from "@/lib/next-vmid";
 import { inventoryStorageForNode, type StorageOverviewItem } from "@/lib/storage-overview";
 import type { ProxmoxClient } from "@/server/proxmox/client";
@@ -77,15 +77,7 @@ export async function loadCreateIdentity(
 ): Promise<{ nextid: number; usedIps: string[]; usedVmids: number[] }> {
   if (withIps) {
     const used = await collectUsedGuestIpsForHost(host);
-    const defaultNet = networks[0]?.id ?? "192.168.178.0";
-    const usedIpSet = new Set(used.ips);
-    const nextid =
-      used.vmids.length > 0
-        ? nextVmidAboveHighest(used.vmids, undefined, (id) => {
-            const ip = guestIpFromVmid(defaultNet, id, networks);
-            return Boolean(ip && usedIpSet.has(ip));
-          })
-        : nextVmidAboveHighest([]);
+    const nextid = nextStaticVmid(used.vmids, used.ips, networks[0]?.id ?? DEFAULT_GUEST_NETWORK, networks);
     return { nextid, usedIps: used.ips, usedVmids: used.vmids };
   }
   const usedVmids = await collectUsedVmidsForHost(host);

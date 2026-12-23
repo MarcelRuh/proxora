@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { hostsInGuestIdentityScope, identityConflict } from "@/lib/guest-identity";
 import { mergeUsedGuestSets } from "@/lib/next-vmid";
-import { collectUsedGuestIps, hostIpFromUrl } from "@/server/services/guest-ips";
+import { assertGuestIdentityFree, collectUsedGuestIps, hostIpFromUrl } from "@/server/services/guest-ips";
 import { clearGuestIpCache, rememberGuestIpCache } from "@/server/services/guest-ip-cache";
 import { clearInventoryCache } from "@/server/services/inventory-cache";
 import type { ProxmoxClient } from "@/server/proxmox/client";
@@ -21,6 +21,17 @@ describe("mergeUsedGuestSets", () => {
     const merged = mergeUsedGuestSets([{ vmids: [100] }, { vmids: [], ips: [] }]);
     expect(merged.vmids).toEqual([100]);
     expect(merged.ips).toEqual([]);
+  });
+});
+
+describe("new guest identity", () => {
+  it.each([254, 255])("rejects reserved VMID %i before inventory access", async (vmid) => {
+    const host = {} as Parameters<typeof assertGuestIdentityFree>[0];
+    for (const ip of [undefined, "10.0.0.23"]) {
+      await expect(assertGuestIdentityFree(host, vmid, ip)).rejects.toMatchObject({
+        status: 400, message: expect.stringContaining("reserviert"),
+      });
+    }
   });
 });
 

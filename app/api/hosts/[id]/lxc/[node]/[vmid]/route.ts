@@ -154,7 +154,8 @@ export const POST = apiRoute("lxc.view", async (req, session, params) => {
           }
           break;
         case "clone":
-          if (body.newid) await assertGuestIdentityFree(host, body.newid);
+          if (!body.newid) throw new ValidationError("Zum Klonen ist eine neue VMID erforderlich");
+          await assertGuestIdentityFree(host, body.newid);
           result = await client.lxc.clone(node, vmid, { newid: body.newid, hostname: body.hostname });
           break;
         case "migrate": {

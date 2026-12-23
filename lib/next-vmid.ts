@@ -1,5 +1,19 @@
 export const MIN_VMID = 100;
 
+/** Reserved for new guests only. Existing guests keep their IDs. */
+export function isReservedVmid(id: number): boolean {
+  return id === 254 || id === 255;
+}
+
+/** A restore may retain a legacy ID, but must not assign it to a new target. */
+export function isReservedRestoreTarget(id: number, originalId: number | null | undefined, targetExists: boolean): boolean {
+  return isReservedVmid(id) && id !== originalId && !targetExists;
+}
+
+export function isValidNewVmid(id: number): boolean {
+  return Number.isSafeInteger(id) && id >= MIN_VMID && !isReservedVmid(id);
+}
+
 export function mergeUsedGuestSets(
   parts: Array<{ vmids?: Iterable<number>; ips?: Iterable<string> }>,
 ): { vmids: number[]; ips: string[] } {
@@ -26,10 +40,11 @@ export function nextVmidAboveHighest(
   min = MIN_VMID,
   skip?: (id: number) => boolean,
 ): number {
-  const ids = [...new Set([...used].map((n) => Number(n)).filter((n) => Number.isInteger(n) && n >= min))];
-  const taken = new Set(ids);
-  const blocked = (id: number) => taken.has(id) || Boolean(skip?.(id));
-  let id = ids.length > 0 ? Math.max(...ids) + 1 : min;
-  while (blocked(id)) id += 1;
+  let id = min;
+  for (const value of used) {
+    const current = Number(value);
+    if (Number.isSafeInteger(current) && current >= id) id = current + 1;
+  }
+  while (isReservedVmid(id) || skip?.(id)) id += 1;
   return id;
 }

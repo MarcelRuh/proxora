@@ -1,4 +1,4 @@
-import type { GuestIpNetwork } from "@/lib/create-ip";
+import { nextStaticVmid, type GuestIpNetwork } from "@/lib/create-ip";
 import type { StorageOverviewItem } from "@/lib/storage-overview";
 
 export type CreateOptions = {
@@ -38,15 +38,19 @@ export function mergeCreateOptions(
   shell: CreateOptions | undefined,
   media?: Pick<CreateOptions, "isos" | "templates">,
   identity?: Pick<CreateOptions, "usedIps" | "usedVmids" | "nextid">,
+  networkId?: string,
 ): CreateOptions | undefined {
   if (!shell) return undefined;
+  const nextid = networkId && identity?.usedVmids && identity.usedIps
+    ? nextStaticVmid(identity.usedVmids, identity.usedIps, networkId, shell.networks)
+    : identity?.nextid ?? shell.nextid;
   return {
     ...shell,
     isos: media?.isos ?? shell.isos,
     templates: media?.templates ?? shell.templates,
     usedIps: identity?.usedIps ?? shell.usedIps ?? [],
     usedVmids: identity?.usedVmids ?? shell.usedVmids,
-    nextid: identity?.nextid ?? shell.nextid,
+    nextid,
   };
 }
 

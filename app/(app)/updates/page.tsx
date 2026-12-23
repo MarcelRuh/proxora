@@ -267,7 +267,8 @@ export default function UpdatesPage() {
                       const label = t("updates.upgrade", {
                         node: nodeUpdates.filter((item) => item.count > 0).length > 1 ? n.node : "",
                       });
-                      if (!canUpgradeHost || row.error) return null;
+                      // Opening another terminal here would unmount the active upgrade.
+                      if (shell || !canUpgradeHost || row.error) return null;
                       return (
                         <ConfirmAction
                           key={n.node || row.host.id}

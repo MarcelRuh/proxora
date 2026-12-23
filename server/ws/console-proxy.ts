@@ -110,12 +110,16 @@ async function handleConnection(browser: WebSocket, req: IncomingMessage) {
       browser.close(4404, "Host not found");
       return;
     }
+    // A plain shell needs console access locally and, for shared hosts, on the peer.
+    // Upgrade-only grants keep the built-in Proxmox command without injected input.
+    let upgradeShell = cmd === "upgrade" && userHasPermission(session.user, "hosts.console", hostId, null);
     if (host.origin === HostOrigin.PEER) {
       const level = parseShareLevel(host.peerShareLevel) ?? "view";
       if (!shareHasPermission(level, host.peerSharePermissions, permission)) {
         browser.close(4403, "Forbidden");
         return;
       }
+      if (!shareHasPermission(level, host.peerSharePermissions, "hosts.console")) upgradeShell = false;
     }
     if ((kind === "vm" || kind === "lxc") && vmid) {
       try {
@@ -158,7 +162,7 @@ async function handleConnection(browser: WebSocket, req: IncomingMessage) {
       display === "vga"
         ? await openVmVncProxy(proxmox, node, Number(vmid))
         : kind === "node"
-          ? await proxmox.nodes.termproxy(node, cmd === "upgrade" ? { cmd: "upgrade" } : undefined)
+          ? await proxmox.nodes.termproxy(node, cmd === "upgrade" && !upgradeShell ? { cmd: "upgrade" } : undefined)
           : kind === "vm"
             ? await proxmox.vms.termproxy(node, Number(vmid))
             : await proxmox.lxc.termproxy(node, Number(vmid));
@@ -202,7 +206,7 @@ async function handleConnection(browser: WebSocket, req: IncomingMessage) {
       // Sending `{user}:{ticket}` into that stream kills QEMU (1006).
       pipeVnc(browser, remote, password ? null : `${term.user}:${term.ticket}\n`, password, closeBoth);
     } else {
-      pipeTerm(browser, remote, term, cols, rows, closeBoth);
+      pipeTerm(browser, remote, term, cols, rows, closeBoth, upgradeShell);
     }
 
     await writeAuditLog({
@@ -211,6 +215,7 @@ async function handleConnection(browser: WebSocket, req: IncomingMessage) {
       target: `${kind}:${display}:${node}:${vmid ?? ""}`,
       hostId: host.id,
       result: "SUCCESS",
+      metadata: cmd === "upgrade" ? { purpose: "host-upgrade", mode: upgradeShell ? "shell" : "pveupgrade" } : undefined,
     });
   } catch (error) {
     logger.error({ err: error }, "Failed to open console");
@@ -243,6 +248,7 @@ function pipeTerm(
   cols: number,
   rows: number,
   closeBoth: (code?: number, reason?: string) => void,
+  upgradeShell = false,
 ) {
   let handshake = true;
   let handshakeBuf = Buffer.alloc(0);
@@ -269,7 +275,7 @@ function pipeTerm(
       handshake = false;
       clearTimeout(handshakeTimer);
       if (browser.readyState === WebSocket.OPEN) {
-        browser.send(JSON.stringify({ type: "status", status: "connected" }));
+        browser.send(JSON.stringify({ type: "status", status: "connected", ...(upgradeShell ? { upgradeShell: true } : {}) }));
       }
       const rest = text.replace(/^OK\r?\n?/, "");
       if (isTermproxySerialError(text)) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HOST_APT_AUTOREMOVE_LINE, HOST_UPGRADE_SHELL_MARKER, LXC_APT_UPGRADE_INPUT, LXC_APT_UPGRADE_LINE } from "@/lib/lxc-apt";
+import { HOST_UPGRADE_INPUT, HOST_UPGRADE_LINE, LXC_APT_UPGRADE_INPUT, LXC_APT_UPGRADE_LINE } from "@/lib/lxc-apt";
 
 describe("lxc apt upgrade line", () => {
   it("runs update, upgrade, and autoremove without prompts", () => {
@@ -8,9 +8,9 @@ describe("lxc apt upgrade line", () => {
   });
 });
 
-describe("host upgrade autoremove", () => {
-  it("runs apt autoremove once pveupgrade opens its shell", () => {
-    expect(HOST_APT_AUTOREMOVE_LINE).toBe("apt autoremove -y");
-    expect(HOST_UPGRADE_SHELL_MARKER).toBe("starting shell");
+describe("host upgrade line", () => {
+  it("is one line that keeps the dist-upgrade confirmation", () => {
+    expect(HOST_UPGRADE_LINE).toBe("apt dist-upgrade && apt autoremove -y");
+    expect(HOST_UPGRADE_INPUT).toBe(`${HOST_UPGRADE_LINE}\r`);
   });
 });

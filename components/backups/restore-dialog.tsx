@@ -9,6 +9,7 @@ import { Input, Label } from "@/components/ui/input";
 import { ProxmoxTaskProgress } from "@/components/backups/task-progress";
 import { api, isNetworkFetchError } from "@/lib/api";
 import { backupsForGuestNewestFirst, guestNeedsStopForRestore, normalizeProxmoxTaskLog, parseBackupVolid } from "@/lib/backup";
+import { isReservedRestoreTarget } from "@/lib/next-vmid";
 import { isFailedTaskExit } from "@/lib/backup-tasks";
 import { bytesToSize } from "@/lib/utils";
 import { useI18n } from "@/components/i18n/locale-provider";
@@ -114,6 +115,7 @@ export function RestoreDialog({
     return overview?.guests.find((g) => g.vmid === id) ?? null;
   }, [overview?.guests, vmid]);
 
+  const reservedTarget = isReservedRestoreTarget(Number(vmid), file?.vmid, Boolean(target));
   const kind = target?.kind ?? pickFor?.kind ?? (file?.kind === "vm" ? "vm" : "lxc");
   const kindLabel = t(kind === "vm" ? "backup.kind.vm" : "backup.kind.lxc");
   const running = guestNeedsStopForRestore(target?.status);
@@ -163,7 +165,7 @@ export function RestoreDialog({
   }
 
   async function submit() {
-    if (!file) return;
+    if (!file || reservedTarget) return;
     setBusy(true);
     setUpid(null);
     setFinished(false);
@@ -298,12 +300,15 @@ export function RestoreDialog({
               </div>
             ) : null}
             <div className="space-y-1">
-              <Label>{t("create.id")}</Label>
+              <Label htmlFor="restore-vmid">{t("create.id")}</Label>
               <Input
+                id="restore-vmid"
+                aria-invalid={reservedTarget}
                 value={vmid}
                 readOnly={Boolean(pickFor?.vmid || file?.vmid)}
                 onChange={(e) => setVmid(e.target.value)}
               />
+              {reservedTarget && <p role="alert" className="text-sm text-destructive">{t("create.vmidReserved")}</p>}
             </div>
             <label className="text-sm">
               {t("backup.node")}
@@ -349,7 +354,7 @@ export function RestoreDialog({
               <Button
                 variant={force ? "destructive" : "default"}
                 onClick={() => void submit()}
-                disabled={!file || !Number(vmid) || !node || !storage || (running && !force)}
+                disabled={!file || reservedTarget || !Number(vmid) || !node || !storage || (running && !force)}
               >
                 {shutdownRestore
                   ? t("backup.restoreRunningAction", { kind: kindLabel })

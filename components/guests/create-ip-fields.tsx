@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import {
   DEFAULT_GUEST_NETWORK,
   GUEST_IP_NETWORKS,
@@ -54,31 +54,21 @@ export function CreateIpFields({
   const list = networks.length ? networks : GUEST_IP_NETWORKS;
   const host = ipv4Host(value.cidr);
   const collision = value.ipMode === "static" && Boolean(host && usedIps.includes(host));
-  const highId = vmid > 254;
-  const valueRef = useRef(value);
-  valueRef.current = value;
-  const onChangeRef = useRef(onChange);
-  onChangeRef.current = onChange;
-  const listRef = useRef(list);
-  listRef.current = list;
+  const highId = vmid >= 256;
+  const addressId = useId();
+  const gatewayId = useId();
   const prevVmid = useRef<number | null>(null);
 
   useEffect(() => {
-    const current = valueRef.current;
-    if (current.ipMode !== "static") {
-      prevVmid.current = vmid;
-      return;
-    }
-    const nets = listRef.current;
     const prev = prevVmid.current;
     prevVmid.current = vmid;
-    if (prev === vmid) return;
+    if (prev === vmid || value.ipMode !== "static") return;
     const from = prev != null && prev > 0 ? prev : vmid;
-    if (current.cidr.trim() && !shouldSyncGuestIp(current.cidr, current.network, from, nets)) return;
-    const next = ipFieldsFromVmid(current.network, vmid, nets);
-    if (next.cidr === current.cidr && next.gateway === current.gateway) return;
-    onChangeRef.current({ ...current, ...next });
-  }, [vmid]);
+    if (value.cidr.trim() && !shouldSyncGuestIp(value.cidr, value.network, from, list)) return;
+    const next = ipFieldsFromVmid(value.network, vmid, list);
+    if (next.cidr === value.cidr && next.gateway === value.gateway) return;
+    onChange({ ...value, ...next });
+  }, [vmid, value, list, onChange]);
 
   function setMode(ipMode: LxcIpMode) {
     if (ipMode === "static") {
@@ -115,14 +105,14 @@ export function CreateIpFields({
             </select>
           </label>
           <div className="space-y-1">
-            <Label>{t("create.address")}</Label>
-            <Input value={value.cidr} onChange={(e) => onChange({ ...value, cidr: e.target.value })} />
+            <Label htmlFor={addressId}>{t("create.address")}</Label>
+            <Input id={addressId} aria-invalid={collision} value={value.cidr} onChange={(e) => onChange({ ...value, cidr: e.target.value })} />
             {highId ? <p className="text-xs text-warning">{t("create.vmidHigh")}</p> : null}
             {collision ? <p className="text-xs text-destructive">{t("create.ipTaken", { ip: host ?? "" })}</p> : null}
           </div>
           <div className="space-y-1">
-            <Label>{t("create.gateway")}</Label>
-            <Input value={value.gateway} onChange={(e) => onChange({ ...value, gateway: e.target.value })} />
+            <Label htmlFor={gatewayId}>{t("create.gateway")}</Label>
+            <Input id={gatewayId} value={value.gateway} onChange={(e) => onChange({ ...value, gateway: e.target.value })} />
           </div>
         </>
       ) : null}

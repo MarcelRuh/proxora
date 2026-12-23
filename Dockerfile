@@ -17,21 +17,13 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV PRISMA_CLI_BINARY_TARGETS="debian-openssl-3.0.x"
-# next/font/google under Turbopack sometimes fails to resolve a font file at random;
-# retry with a clean .next, otherwise the cached failure repeats instantly.
 # Prisma/Next evaluate env during `next build`. Do not use a 64-char hex value:
 # Next may inline process.env.ENCRYPTION_KEY and then runtime Compose secrets would not match.
-ENV DATABASE_URL="postgresql://proxora:proxora@127.0.0.1:5432/proxora?schema=public"
-ENV ENCRYPTION_KEY="build-time-placeholder-not-a-real-secret-key"
-ENV SESSION_SECRET="build-time-placeholder-not-a-real-session-secret"
-RUN set -eux; \
-  npx prisma generate; \
-  for attempt in 1 2 3 4; do \
-    if npm run build; then break; fi; \
-    if [ "$attempt" -eq 4 ]; then exit 1; fi; \
-    echo "next build attempt $attempt failed (Turbopack next/font flake), retrying"; \
-    rm -rf .next; sleep 10; \
-  done; \
+RUN set -eu; \
+  DATABASE_URL="postgresql://proxora:proxora@127.0.0.1:5432/proxora?schema=public" \
+  ENCRYPTION_KEY="build-time-placeholder-not-a-real-secret-key" \
+  SESSION_SECRET="build-time-placeholder-not-a-real-session-secret" \
+  npm run build; \
   test -f .next/BUILD_ID; \
   npm prune --omit=dev; \
   rm -rf /root/.npm /tmp/* .next/cache .next/dev; \
@@ -49,17 +41,23 @@ RUN set -eux; \
        node_modules/typescript \
     2>/dev/null || true
 
-FROM node:22-bookworm-slim AS runner
+# Keep the client on the same major as both Compose PostgreSQL services.
+FROM postgres:16-bookworm AS pgtools
+
+FROM node:22-bookworm-slim AS runtime-base
 WORKDIR /app
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3000
 ENV LISTEN_HOST=0.0.0.0
 ENV PRISMA_CLI_BINARY_TARGETS="debian-openssl-3.0.x"
-# postgresql-client: in-app Postgres backup (pg_dump).
+COPY --from=pgtools /usr/lib/postgresql/16/bin/pg_dump /usr/local/bin/pg_dump
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      openssl libssl3 ca-certificates wget postgresql-client \
+      openssl libssl3 ca-certificates wget libpq5 liblz4-1 libzstd1 zlib1g \
   && rm -rf /var/lib/apt/lists/* /root/.cache
+RUN LD_BIND_NOW=1 pg_dump --version | grep -Eq 'PostgreSQL[)] 16[.]'
+
+FROM runtime-base AS runner
 # Reuse pruned production node_modules from the builder (avoid a second npm ci).
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/package.json ./package.json

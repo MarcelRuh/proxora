@@ -22,7 +22,7 @@ log_line() {
 }
 
 json_escape() {
-  printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g; s/	/\\t/g' | tr '\n' ' ' | sed 's/ *$//'
+  printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g; s/	/\\t/g' | awk 'NR > 1 { printf "\\n" } { printf "%s", $0 }'
 }
 
 write_status() {
@@ -31,15 +31,15 @@ write_status() {
   checked="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   dump=""
   if [ "$up" = "true" ] && command -v wg >/dev/null 2>&1; then
-    # Drop interface line (contains private key); keep peer rows only.
-    dump="$(wg show wg0 dump 2>/dev/null | tail -n +2 || true)"
+    # Keep one row per peer. Exclude both the interface private key and peer preshared keys.
+    dump="$(wg show wg0 dump 2>/dev/null | awk -F '\t' 'BEGIN { OFS="\t" } NR > 1 && NF >= 8 { $2="(none)"; print }' || true)"
   fi
   # Shell-safe JSON without jq: dump goes as a JSON string.
   dump_json="null"
   if [ -n "$dump" ]; then
     dump_json="\"$(json_escape "$dump")\""
   fi
-  printf '{"up":%s,"error":%s,"checkedAt":"%s","dump":%s}\n' "$up" "$err_json" "$checked" "$dump_json" > "$STATUS" || true
+  printf '{"up":%s,"error":%s,"checkedAt":"%s","dump":%s}\n' "$up" "$err_json" "$checked" "$dump_json" > "$STATUS.tmp" && mv -f "$STATUS.tmp" "$STATUS" || true
 }
 
 # Locally generated TCP (Proxora → colleague) must clamp MSS; FORWARD never sees it.

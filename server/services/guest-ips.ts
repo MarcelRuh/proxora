@@ -3,9 +3,9 @@ import { parseGuestConfigIps } from "@/lib/create-ip";
 import { peekGuestIpCache, rememberGuestIpCache } from "@/server/services/guest-ip-cache";
 import { hostsInGuestIdentityScope, identityConflict } from "@/lib/guest-identity";
 import { prisma } from "@/lib/db";
-import { ConflictError } from "@/lib/errors";
+import { ConflictError, ValidationError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
-import { mergeUsedGuestSets } from "@/lib/next-vmid";
+import { isReservedVmid, mergeUsedGuestSets, MIN_VMID } from "@/lib/next-vmid";
 import type { ProxmoxClient } from "@/server/proxmox/client";
 import type { GuestListItem } from "@/server/proxmox/types";
 import { clientForHost } from "@/server/services/host-service";
@@ -126,6 +126,8 @@ export async function collectUsedGuestIpsForHost(target: Host): Promise<{ vmids:
 }
 
 export async function assertGuestIdentityFree(host: Host, vmid: number, ip?: string | null) {
+  if (isReservedVmid(vmid)) throw new ValidationError(`VMID ${vmid} ist reserviert und für neue Gäste gesperrt`);
+  if (!Number.isSafeInteger(vmid) || vmid < MIN_VMID) throw new ValidationError(`VMID muss mindestens ${MIN_VMID} sein`);
   const used = ip
     ? await collectUsedGuestIpsForHost(host)
     : { vmids: await collectUsedVmidsForHost(host), ips: [] as string[] };

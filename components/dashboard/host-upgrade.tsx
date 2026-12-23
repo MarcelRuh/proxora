@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -35,11 +35,10 @@ export function HostUpgrade({
   const user = useSessionUser();
   const qc = useQueryClient();
   const [pick, setPick] = useState(false);
-  const [node, setNode] = useState("");
+  const [selectedNode, setNode] = useState("");
   const [shell, setShell] = useState<Shell | null>(null);
   const [starting, setStarting] = useState(false);
   const shellRef = useRef<Shell | null>(null);
-  shellRef.current = shell;
   const online = host.connectionState === "ONLINE";
   const canUpgrade =
     online && userHasPermission(user, "updates.upgrade", host.id) && peerHostAllowsPermission(host, "updates.upgrade");
@@ -64,13 +63,7 @@ export function HostUpgrade({
   const pending = (Array.isArray(data?.updates) ? data.updates : []).filter((item) => item.count > 0);
   const liveCount = pending.reduce((sum, item) => sum + item.count, 0);
 
-  useEffect(() => {
-    if (!pick || !data?.updates?.length) return;
-    const nodes = data.updates.filter((item) => item.count > 0);
-    if (!nodes.length) return;
-    if (node && nodes.some((item) => item.node === node)) return;
-    setNode(nodes[0]!.node);
-  }, [pick, data, node]);
+  const node = pending.some((item) => item.node === selectedNode) ? selectedNode : (pending[0]?.node ?? "");
 
   async function closeShell() {
     const current = shellRef.current;
@@ -102,7 +95,9 @@ export function HostUpgrade({
         body: JSON.stringify({ action: "upgrade", node, confirm: true }),
       });
       setPick(false);
-      setShell({ hostId: host.id, node: result.node, name: host.name });
+      const next = { hostId: host.id, node: result.node, name: host.name };
+      shellRef.current = next;
+      setShell(next);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("common.failed"));
     } finally {
@@ -110,7 +105,8 @@ export function HostUpgrade({
     }
   }
 
-  if (count <= 0) return null;
+  // An open console stays: at count 0 autoremove may still be running in it.
+  if (count <= 0 && !shell) return null;
 
   const stale = Boolean(data) && pending.length === 0;
   const labelCount = liveCount || count;
@@ -132,7 +128,7 @@ export function HostUpgrade({
           {stale ? t("dashboard.updatesStale") : packageLabel(labelCount, t("dashboard.packageOne"), (n) => t("dashboard.packages", { n }))}
         </Link>
       )}
-      {canUpgrade ? (
+      {canUpgrade && !shell ? (
         <Button
           size="sm"
           variant="outline"

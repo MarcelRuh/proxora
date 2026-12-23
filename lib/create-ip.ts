@@ -1,3 +1,5 @@
+import { isReservedVmid, nextVmidAboveHighest } from "@/lib/next-vmid";
+
 export type GuestIpNetwork = {
   id: string;
   prefix: number;
@@ -83,13 +85,29 @@ export function guestIpNetwork(id: string, networks: GuestIpNetwork[] = GUEST_IP
   return networks.find((n) => n.id === id) ?? networks[0] ?? GUEST_IP_NETWORKS[0]!;
 }
 
-/** Last octet follows the VMID: 242 → 192.168.178.242. IDs outside 1–254 cannot map. */
+/** Last octet follows the VMID: 242 → 192.168.178.242. Only non-reserved IDs in 1–253 can map. */
 export function guestIpFromVmid(networkId: string, vmid: number, networks?: GuestIpNetwork[]): string | null {
-  if (!Number.isInteger(vmid) || vmid < 1 || vmid > 254) return null;
+  if (!Number.isInteger(vmid) || vmid < 1 || vmid > 255 || isReservedVmid(vmid)) return null;
   const net = guestIpNetwork(networkId, networks);
   const [a, b, c] = net.id.split(".");
   if (!a || !b || !c) return null;
   return `${a}.${b}.${c}.${vmid}`;
+}
+
+/** Use the chosen network without fetching host inventories again on every change. */
+export function nextStaticVmid(
+  usedVmids: number[],
+  usedIps: string[],
+  networkId: string,
+  networks?: GuestIpNetwork[],
+): number {
+  const net = guestIpNetwork(networkId, networks);
+  const taken = new Set(usedIps);
+  taken.add(net.gateway);
+  return nextVmidAboveHighest(usedVmids, undefined, (id) => {
+    const ip = guestIpFromVmid(net.id, id, [net]);
+    return ip !== null && taken.has(ip);
+  });
 }
 
 export function guestCidrFromVmid(networkId: string, vmid: number, networks?: GuestIpNetwork[]): string {

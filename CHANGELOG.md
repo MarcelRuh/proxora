@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented here.
 
+## [Unreleased]
+
+### Changed
+
+- With upgrade and console rights, the dashboard and Updates page send `apt dist-upgrade && apt autoremove -y` once at the host root prompt. Confirm the upgrade in the terminal. Refresh package lists first and check for a required reboot afterwards. Upgrade-only grants keep the built-in Proxmox command.
+- New VMs, containers and clones reserve VMIDs 254 and 255 in the form and API. The next suggested ID after 253 is 256. Existing guests keep their IDs. Restores can retain an original or existing reserved ID. Third-party scripts choose their own IDs and now show a warning before launch. For static container addresses, the suggestion accounts for the selected network and its gateway.
+- The web build bundles the four fonts locally. CI checks the syntax of every shell script individually.
+
+### Fixed
+
+- Manual SQL exports now use PostgreSQL 16 tools. The nightly service prunes only dated backups after a verified save and keeps all backups when retention is invalid.
+- Self-update cleanup leaves unrelated Docker resources intact even under disk pressure.
+- WireGuard status keeps separate rows for all peers and omits preshared keys. Compose starts the updated script even with an older cached sidecar image.
+
 ## [2.7.7] – 2026-12-09
 
 ### Added

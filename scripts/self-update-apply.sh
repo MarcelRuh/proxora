@@ -358,12 +358,13 @@ disk_avail_kb() {
   df -Pk "$INSTALL_DIR" 2>/dev/null | awk 'NR==2 {print $4}'
 }
 
-# Remove every ghcr.io/marcelruh/proxora tag except the ones listed (space-separated).
+# Remove old release tags except the versions passed as arguments.
 prune_old_proxora_images() {
   keep_list=" $* "
   docker images ghcr.io/marcelruh/proxora --format '{{.Tag}}' 2>/dev/null | while read -r tag; do
     [ -z "$tag" ] && continue
-    [ "$tag" = "<none>" ] && continue
+    # Match release versions only. Leave latest, development and custom tags alone.
+    echo "$tag" | grep -Eq '^[0-9]+[.][0-9]+[.][0-9]+$' || continue
     case "$keep_list" in
       *" ${tag} "*) continue ;;
     esac
@@ -375,28 +376,17 @@ prune_old_proxora_images() {
 free_docker_space() {
   percent="${1:-6}"
   keep_tag="${2:-}"
-  echo "==> Cleaning Docker leftovers"
-  write_progress "$percent" cleanup "Pruning unused images and build cache"
-  docker container prune -f >/dev/null 2>&1 || true
-  docker builder prune -af >/dev/null 2>&1 || true
-  # Drop previous Proxora app tags (layers shared with the running tag stay cheap).
-  # Keep the currently running tag so compose does not lose its base mid-update.
-  running_tag="$(docker inspect proxora --format '{{index .Config.Image}}' 2>/dev/null | sed -n 's|.*:||p' || true)"
-  prune_old_proxora_images ${keep_tag:-} ${running_tag:-}
-  # Only dangling layers by default: images of other stacks on this host stay untouched.
-  docker image prune -f >/dev/null 2>&1 || true
+  # This Docker host can also run unrelated stacks. Never prune host-wide resources.
+  write_progress "$percent" cleanup "Removing old Proxora images"
+  running_tag="$(docker inspect proxora --format '{{.Config.Image}}' 2>/dev/null | sed -n 's|.*:||p' || true)"
+  prune_old_proxora_images "$keep_tag" "$running_tag"
   avail="$(disk_avail_kb)"
-  if [ "${avail:-0}" -lt 2097152 ]; then
-    echo " low disk space (${avail:-?}K) - pruning all unused Docker images as last resort"
-    docker image prune -af >/dev/null 2>&1 || true
-    avail="$(disk_avail_kb)"
-  fi
   echo " disk available: ${avail:-?}K"
   # Keep the install disk small: require ~2.0G free after pruning old Proxora tags
   # (one app image ≈1.5G; pull reuses shared layers when possible).
   if [ "${avail:-0}" -lt 2097152 ]; then
-    write_progress 0 error "Not enough disk space (${avail}K free, need 2G+)"
-    echo "ERROR: not enough disk space after cleanup (${avail}K free, need at least 2G)" >&2
+    write_progress 0 error "Not enough disk space (${avail}K free, need 2G+). Check docker system df -v and free space before retrying."
+    echo "ERROR: not enough disk space after cleanup (${avail}K free, need at least 2G). Check docker system df -v and free space before retrying." >&2
     exit 1
   fi
 }
@@ -499,7 +489,7 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP" "$LOCK_DIR"' EXIT
 
 if [ "$SKIP_COMPOSE" != "1" ]; then
-  free_docker_space 6
+  free_docker_space 6 "${RELEASE_TAG#v}"
 fi
 
 echo "==> Resolving remote revision"
@@ -533,7 +523,7 @@ fi
 
 echo "==> Updating stack"
 write_progress 26 cleanup "Freeing space before update"
-free_docker_space 26
+free_docker_space 26 "${RELEASE_TAG#v}"
 write_progress 28 build "Stack update starting"
 cd "$INSTALL_DIR"
 sync_app_url_if_localhost "${INSTALL_DIR}/.env"
@@ -696,12 +686,10 @@ if [ -n "$SIGNAL_DIR" ] && [ -d "$SIGNAL_DIR" ]; then
 fi
 echo " wrote .proxora-revision"
 write_progress 96 finalize "Revision saved"
-# Keep only the version we just started; drop every older Proxora app tag.
+# Remove obsolete release tags after successful startup.
 if [ -n "${VER:-}" ]; then
   prune_old_proxora_images "$VER"
 fi
-docker builder prune -af >/dev/null 2>&1 || true
-docker image prune -f >/dev/null 2>&1 || true
 write_progress 100 done "Update complete"
 mark_update_finished
 echo "==> Done. Proxora should come back shortly."

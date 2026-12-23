@@ -17,6 +17,8 @@ import { HostSelect, hostAllowsCreate } from "@/components/guests/host-select";
 import { CreateProgressDialog } from "@/components/guests/create-progress-dialog";
 import { invalidateDashboardQueries } from "@/components/dashboard/use-dashboard";
 import { DEFAULT_GUEST_NETWORK, shouldSyncGuestIp } from "@/lib/create-ip";
+import { NewVmidField } from "@/components/guests/new-vmid-field";
+import { isValidNewVmid } from "@/lib/next-vmid";
 import { nextAutoVmid } from "@/lib/guest-create-options";
 import { visitGuestDetail } from "@/lib/guest-href";
 import { isUpid } from "@/lib/guest-task";
@@ -58,7 +60,7 @@ export default function CreateLxcPage() {
   const createdRef = useRef<{ hostId: string; node: string; vmid: number } | null>(null);
 
   const autoVmidRef = useRef(0);
-  const { data: options } = useCreateOptions(form.hostId, form.ipMode, form.node);
+  const { data: options } = useCreateOptions(form.hostId, form.ipMode, form.node, form.network);
 
   useEffect(() => {
     const creatable = (hosts?.hosts ?? []).filter((host) => hostAllowsCreate(host, "lxc"));
@@ -84,6 +86,7 @@ export default function CreateLxcPage() {
 
   useEffect(() => {
     if (!options) return;
+    const previousSuggestion = autoVmidRef.current;
     setForm((f) => {
       const node =
         f.node && options.nodes.some((n) => n.node === f.node) ? f.node : (options.nodes[0]?.node ?? "");
@@ -97,7 +100,7 @@ export default function CreateLxcPage() {
       const bridge = f.bridge && bridgeList.includes(f.bridge) ? f.bridge : (bridgeList[0] ?? "vmbr0");
       const vols = (options.templates ?? []).map((t) => String(t.volid ?? "")).filter(Boolean);
       const ostemplate = f.ostemplate && vols.includes(f.ostemplate) ? f.ostemplate : "";
-      const vmid = nextAutoVmid(f.vmid, options.nextid ?? 0, autoVmidRef.current);
+      const vmid = nextAutoVmid(f.vmid, options.nextid ?? 0, previousSuggestion);
       const netList = options.networks?.length ? options.networks : undefined;
       const network =
         f.network && netList?.some((n) => n.id === f.network) ? f.network : (netList?.[0]?.id ?? f.network ?? DEFAULT_GUEST_NETWORK);
@@ -123,7 +126,7 @@ export default function CreateLxcPage() {
   const create = useMutation({
     mutationFn: () => {
       const node = form.node || options?.nodes[0]?.node || "";
-      const vmid = form.vmid || options?.nextid || 0;
+      const vmid = form.vmid;
       return api<{ node?: string; vmid?: number; upid?: unknown }>(`/api/hosts/${form.hostId}/lxc`, {
         method: "POST",
         body: JSON.stringify({
@@ -214,7 +217,7 @@ export default function CreateLxcPage() {
   const canSubmit =
     Boolean(form.hostId) &&
     Boolean(form.node || options?.nodes[0]?.node) &&
-    (form.vmid > 0 || Boolean(options?.nextid)) &&
+    isValidNewVmid(form.vmid) &&
     form.hostname.trim().length > 0 &&
     form.password.length >= 5 &&
     Boolean(form.ostemplate) &&
@@ -268,7 +271,7 @@ export default function CreateLxcPage() {
               </select>
             </label>
           ) : null}
-          <Field
+          <NewVmidField
             label={t("create.id")}
             value={form.vmid ? String(form.vmid) : ""}
             onChange={(v) => setForm({ ...form, vmid: Number(v) || 0 })}
@@ -342,7 +345,7 @@ export default function CreateLxcPage() {
             vmid={form.vmid}
             networks={networks}
             usedIps={usedIps}
-            onChange={(ip) => setForm({ ...form, ...ip })}
+            onChange={(ip) => setForm((prev) => ({ ...prev, ...ip }))}
           />
           <label className="flex items-center gap-2 text-sm md:col-span-2">
             <input

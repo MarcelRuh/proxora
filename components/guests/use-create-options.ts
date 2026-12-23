@@ -8,7 +8,7 @@ import type { LxcIpMode } from "@/lib/lxc-net";
 
 export type { CreateOptions };
 
-export function useCreateOptions(hostId: string, ipMode: LxcIpMode, node = "") {
+export function useCreateOptions(hostId: string, ipMode: LxcIpMode, node = "", networkId?: string) {
   const nodeParam = node.trim();
   const options = useQuery({
     queryKey: ["options", hostId, nodeParam],
@@ -38,8 +38,9 @@ export function useCreateOptions(hostId: string, ipMode: LxcIpMode, node = "") {
         options.data,
         media.data,
         ipMode === "static" ? ips.data : undefined,
+        networkId,
       ),
-    [options.data, media.data, ips.data, ipMode],
+    [options.data, media.data, ips.data, ipMode, networkId],
   );
 
   return { data, isLoading: options.isLoading, error: options.error };

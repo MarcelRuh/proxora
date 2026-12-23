@@ -26,6 +26,8 @@ import { storageIsIscsi, vmDiskStorages, VM_DISK_BUSES, VM_SCSI_CONTROLLERS } fr
 import { useCreateOptions } from "@/components/guests/use-create-options";
 import { MemoryField } from "@/components/guests/memory-field";
 import { HostSelect, hostAllowsCreate } from "@/components/guests/host-select";
+import { NewVmidField } from "@/components/guests/new-vmid-field";
+import { isValidNewVmid } from "@/lib/next-vmid";
 import { nextAutoVmid } from "@/lib/guest-create-options";
 import { visitGuestDetail } from "@/lib/guest-href";
 import { isUpid } from "@/lib/guest-task";
@@ -125,6 +127,7 @@ export default function CreateVmPage() {
 
   useEffect(() => {
     if (!options) return;
+    const previousSuggestion = autoVmidRef.current;
     setForm((f) => {
       const node =
         f.node && options.nodes.some((n) => n.node === f.node) ? f.node : (options.nodes[0]?.node ?? "");
@@ -136,7 +139,7 @@ export default function CreateVmPage() {
           : (storageList[0]?.storage ?? "local-lvm");
       const bridgeList = (options.bridges ?? []).map((b) => String(b.iface ?? "")).filter(Boolean);
       const bridge = f.bridge && bridgeList.includes(f.bridge) ? f.bridge : (bridgeList[0] ?? "vmbr0");
-      const vmid = nextAutoVmid(f.vmid, options.nextid ?? 0, autoVmidRef.current);
+      const vmid = nextAutoVmid(f.vmid, options.nextid ?? 0, previousSuggestion);
       const isoList = (options.isos ?? []).map((i) => String(i.volid ?? "")).filter(Boolean);
       const iso = f.iso && isoList.includes(f.iso) ? f.iso : "";
       const keptIso2 = f.iso2 && isoList.includes(f.iso2) && f.iso2 !== iso ? f.iso2 : "";
@@ -158,7 +161,7 @@ export default function CreateVmPage() {
   const create = useMutation({
     mutationFn: () => {
       const node = form.node || options?.nodes[0]?.node || "";
-      const vmid = form.vmid || options?.nextid || 0;
+      const vmid = form.vmid;
       return api<{ node?: string; vmid?: number; upid?: unknown }>(`/api/hosts/${form.hostId}/vms`, {
         method: "POST",
         body: JSON.stringify({
@@ -320,7 +323,7 @@ export default function CreateVmPage() {
   const canSubmit =
     Boolean(form.hostId) &&
     Boolean(form.node || options?.nodes[0]?.node) &&
-    (form.vmid > 0 || Boolean(options?.nextid)) &&
+    isValidNewVmid(form.vmid) &&
     form.name.trim().length > 0 &&
     Boolean(form.diskStorage) &&
     (iscsi ? Boolean(form.diskVolume) || Number(form.diskSize) > 0 : Number(form.diskSize) > 0) &&
@@ -374,7 +377,7 @@ export default function CreateVmPage() {
               </select>
             </label>
           ) : null}
-          <Field
+          <NewVmidField
             label={t("create.id")}
             value={form.vmid ? String(form.vmid) : ""}
             onChange={(v) => setForm({ ...form, vmid: Number(v) || 0 })}

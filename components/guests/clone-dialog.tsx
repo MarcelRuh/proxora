@@ -8,6 +8,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input, Label } from "@/components/ui/input";
 import { ProxmoxTaskProgress } from "@/components/backups/task-progress";
 import { api } from "@/lib/api";
+import { NewVmidField } from "@/components/guests/new-vmid-field";
+import { isValidNewVmid, nextVmidAboveHighest } from "@/lib/next-vmid";
 import { isUpid } from "@/lib/guest-task";
 import { useI18n } from "@/components/i18n/locale-provider";
 import { useProxmoxTask } from "@/components/tasks/use-proxmox-task";
@@ -36,8 +38,7 @@ export function CloneDialog({
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [newid, setNewid] = useState(String(vmid + 1));
-  const [idTouched, setIdTouched] = useState(false);
+  const [manualId, setManualId] = useState<string | null>(null);
   const [cloneName, setCloneName] = useState(`${name}-clone`);
   const [upid, setUpid] = useState<string | null>(null);
   const toastedRef = useRef(false);
@@ -48,19 +49,14 @@ export function CloneDialog({
     staleTime: 30_000,
   });
 
-  useEffect(() => {
-    if (!open) return;
-    setIdTouched(false);
-    setNewid(String(vmid + 1));
-  }, [open, vmid]);
+  const suggested = Number(data?.nextid);
+  const newid = manualId ?? String(isValidNewVmid(suggested) ? suggested : nextVmidAboveHighest([vmid]));
 
-  useEffect(() => {
-    if (data?.nextid && !idTouched) setNewid(String(data.nextid));
-  }, [data?.nextid, idTouched]);
-
-  useEffect(() => {
+  function openDialog() {
+    setManualId(null);
     setCloneName(`${name}-clone`);
-  }, [name]);
+    setOpen(true);
+  }
 
   const tracking = Boolean(upid);
   const { logLines, finished, errorMsg } = useProxmoxTask({
@@ -119,7 +115,7 @@ export function CloneDialog({
 
   return (
     <>
-      <Button variant="outline" disabled={disabled} title={disabled ? disabledReason : undefined} onClick={() => setOpen(true)}>
+      <Button variant="outline" disabled={disabled} title={disabled ? disabledReason : undefined} onClick={openDialog}>
         {t("guest.clone")}
       </Button>
       <Dialog
@@ -170,16 +166,7 @@ export function CloneDialog({
             </div>
           ) : (
             <div className="grid gap-3">
-              <div className="space-y-1">
-                <Label>{t("guest.cloneId")}</Label>
-                <Input
-                  value={newid}
-                  onChange={(e) => {
-                    setIdTouched(true);
-                    setNewid(e.target.value);
-                  }}
-                />
-              </div>
+              <NewVmidField label={t("guest.cloneId")} value={newid} onChange={setManualId} />
               <div className="space-y-1">
                 <Label>{t("guest.cloneName")}</Label>
                 <Input value={cloneName} onChange={(e) => setCloneName(e.target.value)} />
@@ -188,7 +175,7 @@ export function CloneDialog({
                 <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>
                   {t("common.cancel")}
                 </Button>
-                <Button onClick={() => void submit()} disabled={busy || !Number(newid) || !cloneName.trim()}>
+                <Button onClick={() => void submit()} disabled={busy || !isValidNewVmid(Number(newid)) || !cloneName.trim()}>
                   {t("guest.cloneAction")}
                 </Button>
               </div>

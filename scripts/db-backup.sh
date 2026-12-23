@@ -30,8 +30,25 @@ log() {
   echo "$(date '+%Y-%m-%dT%H:%M:%S%z') db-backup: $*"
 }
 
+# Accept zero-padded decimal input. Bound the digit count before shell arithmetic.
+decimal() {
+  case "$1" in
+    ""|*[!0-9]*|??????????*) return 1 ;;
+  esac
+  printf '%s\n' "$1" | sed -e 's/^0*//' -e 's/^$/0/'
+}
+
+if ! BACKUP_HOUR="$(decimal "$BACKUP_HOUR")" || [ "$BACKUP_HOUR" -gt 23 ]; then
+  log "invalid BACKUP_HOUR, using 3"
+  BACKUP_HOUR=3
+fi
+if ! BACKUP_CHECK_INTERVAL="$(decimal "$BACKUP_CHECK_INTERVAL")" || [ "$BACKUP_CHECK_INTERVAL" -lt 1 ]; then
+  log "invalid BACKUP_CHECK_INTERVAL, using 3600"
+  BACKUP_CHECK_INTERVAL=3600
+fi
+
 list_dumps() {
-  find "$BACKUP_DIR" -maxdepth 1 -type f -name 'proxora-*.dump'
+  find "$BACKUP_DIR" -maxdepth 1 -type f -name 'proxora-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].dump'
 }
 
 latest_dump() {
@@ -52,8 +69,8 @@ dump() {
   tmp="$final.partial"
   rm -f "$tmp"
   if pg_dump --format=custom --no-owner --no-privileges --file="$tmp" &&
-    pg_restore --list "$tmp" >/dev/null; then
-    mv -f "$tmp" "$final"
+    [ -s "$tmp" ] && pg_restore --list "$tmp" >/dev/null &&
+    [ ! -d "$final" ] && mv -f "$tmp" "$final"; then
     log "wrote $(basename "$final") ($(du -h "$final" | cut -f1))"
     return 0
   fi
@@ -63,18 +80,28 @@ dump() {
 }
 
 prune() {
-  rm -f "$BACKUP_DIR"/proxora-*.dump.partial
-  list_dumps | sort -r | tail -n +"$((BACKUP_KEEP + 1))" |
+  # Only discard abandoned temporary files after a successful backup.
+  find "$BACKUP_DIR" -maxdepth 1 -type f -name 'proxora-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].dump.partial' -mtime +1 -exec rm -f {} \;
+  if ! keep="$(decimal "$BACKUP_KEEP")" || [ "$keep" -lt 1 ]; then
+    log "invalid BACKUP_KEEP, keeping all dumps"
+    return 0
+  fi
+  list_dumps | sort -r | tail -n +"$((keep + 1))" |
     while IFS= read -r old; do
       rm -f "$old" && log "removed $(basename "$old")"
     done
 }
 
-mkdir -p "$BACKUP_DIR"
+mkdir -p "$BACKUP_DIR" || exit 1
 while true; do
   if due; then
-    dump && prune
+    if dump; then
+      prune
+    elif [ "${1:-}" = "--once" ]; then
+      exit 1
+    fi
   fi
+  [ "${1:-}" = "--once" ] && exit 0
   sleep "$BACKUP_CHECK_INTERVAL"
   if sh -n "$SELF" 2>/dev/null; then
     exec sh "$SELF"

@@ -8,7 +8,7 @@ import { ConfirmAction } from "@/components/confirm-action";
 import { Maximize2, Minus, Plus, RefreshCw } from "lucide-react";
 import { useI18n } from "@/components/i18n/locale-provider";
 import { consoleProxyErrorDetail } from "@/lib/host-console";
-import { HOST_APT_AUTOREMOVE_LINE, HOST_UPGRADE_SHELL_MARKER, LXC_APT_UPGRADE_INPUT } from "@/lib/lxc-apt";
+import { HOST_UPGRADE_INPUT, hostUpgradeCheck, hostUpgradeTyped, LXC_APT_UPGRADE_INPUT, type HostUpgradeGate } from "@/lib/lxc-apt";
 import { lxcShellPrompt, lxcSshInput, lxcSshProbeInput, lxcSshStateFromOutput } from "@/lib/lxc-ssh";
 import { cn } from "@/lib/utils";
 
@@ -17,8 +17,9 @@ type Props = {
   node: string;
   kind: "vm" | "lxc" | "node";
   vmid?: number;
+  /** Node shell that gets the host upgrade line typed once. Reconnecting never sends it again. */
   cmd?: "upgrade";
-  /** Sent once after the shell prompt is ready (e.g. community-scripts install). Upgrade consoles default to apt autoremove. */
+  /** Sent once after the shell prompt is ready (e.g. community-scripts install). Ignored for upgrade consoles. */
   initialInput?: string;
   fill?: boolean;
   onDisconnected?: () => void;
@@ -43,8 +44,9 @@ export function WebConsole({ hostId, node, kind, vmid, cmd, initialInput, fill, 
   const sawOutputRef = useRef(false);
   const initialInputRef = useRef(initialInput);
   const initialSentRef = useRef(false);
-  const upgradeBufRef = useRef("");
-  const upgradeShellRef = useRef(false);
+  // Both survive a reconnect on purpose: one confirmed start sends at most once.
+  const upgradeTargetRef = useRef<string | null>(null);
+  const upgradeGateRef = useRef<HostUpgradeGate>("waiting");
 
   useEffect(() => {
     tRef.current = t;
@@ -56,8 +58,10 @@ export function WebConsole({ hostId, node, kind, vmid, cmd, initialInput, fill, 
   useEffect(() => {
     if (!containerRef.current) return;
     initialSentRef.current = false;
-    upgradeBufRef.current = "";
-    upgradeShellRef.current = false;
+    const upgradeTarget = cmd === "upgrade" ? `${hostId}\n${node}` : null;
+    if (upgradeTargetRef.current !== upgradeTarget || typeof upgradeGateRef.current === "object") upgradeGateRef.current = "waiting";
+    upgradeTargetRef.current = upgradeTarget;
+    let upgradeShell = false;
     const term = new Terminal({
       cursorBlink: true,
       fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
@@ -78,16 +82,16 @@ export function WebConsole({ hostId, node, kind, vmid, cmd, initialInput, fill, 
     setSshOn(null);
 
     const noteSsh = (chunk: string) => {
-      if (cmd === "upgrade" && !upgradeShellRef.current) {
-        // Only type into the shell pveupgrade opens afterwards, never into a dist-upgrade prompt.
-        upgradeBufRef.current = (upgradeBufRef.current + chunk).slice(-400);
-        if (upgradeBufRef.current.includes(HOST_UPGRADE_SHELL_MARKER)) upgradeShellRef.current = true;
-      }
       if (kind !== "lxc") return;
       if (captureRef.current) sawOutputRef.current = true;
       sshBufRef.current = (sshBufRef.current + chunk).slice(-800);
       const next = lxcSshStateFromOutput(sshBufRef.current);
       if (next != null) setSshOn(next);
+    };
+
+    const beforeCursor = () => {
+      const buffer = term.buffer.active;
+      return buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString(false, 0, buffer.cursorX) ?? "";
     };
 
     const proto = window.location.protocol === "https:" ? "wss" : "ws";
@@ -123,10 +127,13 @@ export function WebConsole({ hostId, node, kind, vmid, cmd, initialInput, fill, 
             status?: string;
             message?: string;
             code?: string;
+            upgradeShell?: boolean;
           };
           if (parsed.type === "status" && parsed.status) {
             if (parsed.status === "connected") {
               sawConnected = true;
+              // Only the server knows whether this is a plain shell or pveupgrade, which must not get any input.
+              upgradeShell = cmd === "upgrade" && parsed.upgradeShell === true;
               setStatus("connected");
               setDetail(null);
             } else {
@@ -159,6 +166,7 @@ export function WebConsole({ hostId, node, kind, vmid, cmd, initialInput, fill, 
     };
 
     const disposable = term.onData((data) => {
+      if (upgradeShell) upgradeGateRef.current = hostUpgradeTyped(upgradeGateRef.current, beforeCursor(), data);
       if (ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: "input", data }));
       }
@@ -174,9 +182,16 @@ export function WebConsole({ hostId, node, kind, vmid, cmd, initialInput, fill, 
     const onResize = () => fit.fit();
     window.addEventListener("resize", onResize);
     const injectTimer = setInterval(() => {
-      const pending = (initialInputRef.current ?? (cmd === "upgrade" ? HOST_APT_AUTOREMOVE_LINE : undefined))?.trim();
+      if (cmd === "upgrade") {
+        if (!upgradeShell || ws.readyState !== WebSocket.OPEN) return;
+        const next = hostUpgradeCheck(upgradeGateRef.current, beforeCursor());
+        upgradeGateRef.current = next.gate;
+        if (next.send) ws.send(JSON.stringify({ type: "input", data: HOST_UPGRADE_INPUT }));
+        if (next.gate === "closed") clearInterval(injectTimer);
+        return;
+      }
+      const pending = initialInputRef.current?.trim();
       if (!pending || initialSentRef.current || ws.readyState !== WebSocket.OPEN) return;
-      if (cmd === "upgrade" && !upgradeShellRef.current) return;
       const buffer = term.buffer.active;
       const row = buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString(true) ?? "";
       if (!lxcShellPrompt(row)) return;
