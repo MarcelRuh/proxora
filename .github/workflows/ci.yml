@@ -25,6 +25,15 @@ jobs:
               *) sh -n "$script" ;;
             esac
           done
+      - name: Validate updater scripts and Compose files
+        run: |
+          shellcheck scripts/self-update-apply.sh scripts/update-watcher.sh scripts/postgres-backup-smoke.sh
+          if [ ! -e .env ]; then
+            cp .env.example .env
+            trap 'rm -f .env' EXIT
+          fi
+          docker compose -f docker-compose.yml config --quiet
+          docker compose -f docker-compose.prod.yml config --quiet
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -238,7 +247,9 @@ jobs:
           gh release upload "$tag" "${files[@]}" --clobber
 
   desktop-macos:
-    runs-on: macos-latest
+    # A rerun can use a separate runner pool if the default queue has no capacity.
+    # Both runners build and sign the same universal bundle.
+    runs-on: ${{ github.run_attempt == '2' && 'macos-15-intel' || 'macos-latest' }}
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
     permissions:
       contents: write
@@ -328,12 +339,21 @@ jobs:
           ver="$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')"
           tag="v${ver}"
           # Wait briefly for asset uploads to settle across jobs.
-          for i in 1 2 3 4 5 6; do
-            names="$(gh release view "$tag" --json assets --jq '[.assets[].name] | join("\n")')"
-            echo "$names" | grep -q "Proxora_${ver}_amd64.AppImage.sig" || { sleep 10; continue; }
-            echo "$names" | grep -q "Proxora_${ver}_x64-setup.exe.sig" || { sleep 10; continue; }
-            echo "$names" | grep -q "Proxora_${ver}_universal.app.tar.gz.sig" || { sleep 10; continue; }
-            break
+          for attempt in 1 2 3 4 5 6; do
+            names="$(gh release view "$tag" --json assets --jq '.assets[].name')"
+            missing=()
+            for suffix in amd64.AppImage x64-setup.exe universal.app.tar.gz; do
+              bundle="Proxora_${ver}_${suffix}"
+              for asset in "$bundle" "$bundle.sig"; do
+                grep -Fxq "$asset" <<< "$names" || missing+=("$asset")
+              done
+            done
+            if (( ${#missing[@]} == 0 )); then break; fi
+            if (( attempt == 6 )); then
+              echo "::error::Missing updater assets: ${missing[*]}"
+              exit 1
+            fi
+            sleep 10
           done
           python3 scripts/desktop-latest-json.py "$tag" --out /tmp/latest.json
           gh release upload "$tag" /tmp/latest.json --clobber
