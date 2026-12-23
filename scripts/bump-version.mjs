@@ -72,6 +72,12 @@ write(
   ),
 );
 
+const cargoLock = "desktop/src-tauri/Cargo.lock";
+const cargoText = readFileSync(resolve(root, cargoLock), "utf8");
+const desktopVersion = /^(name = "proxora-desktop"\r?\nversion = ")[^"]+"/m;
+if (!desktopVersion.test(cargoText)) throw new Error("Missing proxora-desktop in Cargo.lock");
+write(cargoLock, cargoText.replace(desktopVersion, (_, prefix) => `${prefix}${version}"`));
+
 write(
   "desktop/src-tauri/tauri.conf.json",
   readFileSync(resolve(root, "desktop/src-tauri/tauri.conf.json"), "utf8").replace(

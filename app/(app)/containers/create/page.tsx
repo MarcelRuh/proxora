@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -36,7 +36,7 @@ export default function CreateLxcPage() {
     queryKey: ["hosts"],
     queryFn: () => api<{ hosts: PublicHost[] }>("/api/hosts"),
   });
-  const [form, setForm] = useState({
+  const [draft, setForm] = useState({
     hostId: "",
     node: "",
     vmid: 0,
@@ -56,18 +56,21 @@ export default function CreateLxcPage() {
   });
   const [progress, setProgress] = useState<"idle" | "running" | "done" | "error">("idle");
   const [progressError, setProgressError] = useState<string | null>(null);
-  const [createUpid, setCreateUpid] = useState<string | null>(null);
-  const createdRef = useRef<{ hostId: string; node: string; vmid: number } | null>(null);
-
-  const autoVmidRef = useRef(0);
+  const [created, setCreated] = useState<{
+    hostId: string;
+    node: string;
+    vmid: number;
+    upid: string;
+    startAfter: boolean;
+  } | null>(null);
+  const createUpid = created?.upid ?? null;
+  const creatable = (hosts?.hosts ?? []).filter((host) => hostAllowsCreate(host, "lxc"));
+  const form = !draft.hostId && creatable.length === 1 && creatable[0]
+    ? { ...draft, hostId: creatable[0].id }
+    : draft;
   const { data: options } = useCreateOptions(form.hostId, form.ipMode, form.node, form.network);
 
-  useEffect(() => {
-    const creatable = (hosts?.hosts ?? []).filter((host) => hostAllowsCreate(host, "lxc"));
-    if (!form.hostId && creatable.length === 1 && creatable[0]) {
-      setForm((f) => ({ ...f, hostId: creatable[0]!.id }));
-    }
-  }, [hosts, form.hostId]);
+  const [appliedOptions, setAppliedOptions] = useState<typeof options>();
 
   const rootStores = useMemo(
     () => (options?.storage ?? []).filter((s) => (s.content ?? "").includes("rootdir")),
@@ -84,44 +87,30 @@ export default function CreateLxcPage() {
   const networks = options?.networks ?? [];
   const usedIps = options?.usedIps ?? [];
 
-  useEffect(() => {
-    if (!options) return;
-    const previousSuggestion = autoVmidRef.current;
-    setForm((f) => {
-      const node =
-        f.node && options.nodes.some((n) => n.node === f.node) ? f.node : (options.nodes[0]?.node ?? "");
-      const stores = (options.storage ?? []).filter((s) => (s.content ?? "").includes("rootdir"));
-      const storageList = stores.length ? stores : (options.storage ?? []);
-      const storage =
-        f.storage && storageList.some((s) => s.storage === f.storage)
-          ? f.storage
-          : (storageList[0]?.storage ?? "local-lvm");
-      const bridgeList = (options.bridges ?? []).map((b) => String(b.iface ?? "")).filter(Boolean);
-      const bridge = f.bridge && bridgeList.includes(f.bridge) ? f.bridge : (bridgeList[0] ?? "vmbr0");
-      const vols = (options.templates ?? []).map((t) => String(t.volid ?? "")).filter(Boolean);
-      const ostemplate = f.ostemplate && vols.includes(f.ostemplate) ? f.ostemplate : "";
-      const vmid = nextAutoVmid(f.vmid, options.nextid ?? 0, previousSuggestion);
-      const netList = options.networks?.length ? options.networks : undefined;
-      const network =
-        f.network && netList?.some((n) => n.id === f.network) ? f.network : (netList?.[0]?.id ?? f.network ?? DEFAULT_GUEST_NETWORK);
-      const ip =
-        f.ipMode === "static" && shouldSyncGuestIp(f.cidr, network, vmid, netList)
-          ? ipFieldsFromVmid(network, vmid, netList)
-          : {};
-      const next = { ...f, node, storage, bridge, ostemplate, vmid, network, ...ip };
-      return next.node === f.node &&
-        next.storage === f.storage &&
-        next.bridge === f.bridge &&
-        next.ostemplate === f.ostemplate &&
-        next.vmid === f.vmid &&
-        next.network === f.network &&
-        next.cidr === f.cidr &&
-        next.gateway === f.gateway
-        ? f
-        : next;
-    });
-    autoVmidRef.current = options.nextid ?? 0;
-  }, [options]);
+  // Reconcile fresh host data once, preserving manual choices on refetch.
+  if (options && options !== appliedOptions) {
+    const previousSuggestion = appliedOptions?.nextid ?? 0;
+    setAppliedOptions(options);
+    const f = form;
+    const node =
+      f.node && options.nodes.some((n) => n.node === f.node) ? f.node : (options.nodes[0]?.node ?? "");
+    const storageList = rootStores.length ? rootStores : (options.storage ?? []);
+    const storage =
+      f.storage && storageList.some((s) => s.storage === f.storage)
+        ? f.storage
+        : (storageList[0]?.storage ?? "local-lvm");
+    const bridge = f.bridge && bridges.includes(f.bridge) ? f.bridge : (bridges[0] ?? "vmbr0");
+    const ostemplate = f.ostemplate && templates.includes(f.ostemplate) ? f.ostemplate : "";
+    const vmid = nextAutoVmid(f.vmid, options.nextid ?? 0, previousSuggestion);
+    const netList = options.networks?.length ? options.networks : undefined;
+    const network =
+      f.network && netList?.some((n) => n.id === f.network) ? f.network : (netList?.[0]?.id ?? f.network ?? DEFAULT_GUEST_NETWORK);
+    const ip =
+      f.ipMode === "static" && shouldSyncGuestIp(f.cidr, network, vmid, netList)
+        ? ipFieldsFromVmid(network, vmid, netList)
+        : {};
+    setForm({ ...f, node, storage, bridge, ostemplate, vmid, network, ...ip });
+  }
 
   const create = useMutation({
     mutationFn: () => {
@@ -150,13 +139,12 @@ export default function CreateLxcPage() {
     },
     onMutate: () => {
       setProgressError(null);
-      setCreateUpid(null);
+      setCreated(null);
       setProgress("running");
     },
     onSuccess: (res) => {
       const node = res.node || form.node || options?.nodes[0]?.node || "";
       const vmid = res.vmid || form.vmid || options?.nextid || 0;
-      createdRef.current = { hostId: form.hostId, node, vmid };
       const upid = isUpid(res.upid) ? res.upid : null;
       if (!upid) {
         setProgressError(t("common.failed"));
@@ -164,7 +152,10 @@ export default function CreateLxcPage() {
         return;
       }
       void invalidateDashboardQueries(qc);
-      setCreateUpid(upid);
+      setCreated({
+        hostId: form.hostId, node, vmid, upid,
+        startAfter: form.startAfter,
+      });
     },
     onError: (e: Error) => {
       setProgressError(e.message);
@@ -172,30 +163,26 @@ export default function CreateLxcPage() {
     },
   });
 
-  const progressRef = useRef(progress);
-  progressRef.current = progress;
-
   const closeProgress = useCallback(() => {
-    if (progressRef.current === "running") return;
-    const target = progressRef.current === "done" ? createdRef.current : null;
+    if (progress === "running") return;
+    const target = progress === "done" ? created : null;
     setProgress("idle");
     setProgressError(null);
-    setCreateUpid(null);
+    setCreated(null);
     if (target) {
       window.setTimeout(() => {
         visitGuestDetail("lxc", target.hostId, target.node, target.vmid);
       }, 0);
     }
-  }, []);
+  }, [created, progress]);
 
-  const created = createdRef.current;
   const follow = useCreateTaskFollow({
     kind: "lxc",
     hostId: created?.hostId || form.hostId,
     node: created?.node || form.node,
     vmid: created?.vmid || form.vmid,
     createUpid,
-    startAfter: form.startAfter,
+    startAfter: created?.startAfter ?? false,
     open: progress === "running" && Boolean(createUpid),
     failedFallback: t("common.failed"),
     onAllDone: () => {
@@ -239,7 +226,7 @@ export default function CreateLxcPage() {
               createOnly
               kind="lxc"
               onChange={(hostId) => {
-                autoVmidRef.current = 0;
+                setAppliedOptions(undefined);
                 setForm({
                   ...form,
                   hostId,

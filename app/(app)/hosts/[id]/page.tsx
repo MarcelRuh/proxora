@@ -66,13 +66,10 @@ export default function HostDetailPage() {
   const tempReading = Boolean(
     data?.nodes.some((node) => node.status?.cpuTempState === "reading"),
   );
+  // Once no node is reading any more, the next reading phase gets its full set of probes.
+  if (data && !tempReading && tempProbes !== 0) setTempProbes(0);
   useEffect(() => {
-    if (!data) return;
-    if (!tempReading) {
-      setTempProbes(0);
-      return;
-    }
-    if (tempProbes >= 4) return;
+    if (!data || !tempReading || tempProbes >= 4) return;
     const id = setTimeout(() => {
       setTempProbes((n) => n + 1);
       void refetch();

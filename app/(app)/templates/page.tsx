@@ -38,7 +38,7 @@ function TemplatesContent() {
     queryFn: () => api<{ hosts: PublicHost[] }>("/api/hosts"),
   });
 
-  const allHosts = hosts?.hosts ?? [];
+  const allHosts = useMemo(() => hosts?.hosts ?? [], [hosts?.hosts]);
   const hostFilter = search.get("host") ?? "";
   const activeHostId = useMemo(() => {
     if (hostFilter && allHosts.some((host) => host.id === hostFilter)) return hostFilter;

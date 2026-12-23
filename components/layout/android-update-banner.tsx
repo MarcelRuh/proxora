@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
@@ -17,19 +17,28 @@ type AndroidUpdate = {
 const SKIP_KEY = "proxora-apk-skip";
 const SKIP_BRIDGE_KEY = "proxora-apk-bridge-skip";
 
+function readSkip(key: string) {
+  try {
+    return typeof window === "undefined" ? null : window.sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function saveSkip(key: string, value: string) {
+  try {
+    window.sessionStorage.setItem(key, value);
+  } catch {
+    // When storage is disabled the banner stays dismissed until reload.
+  }
+}
+
 export function AndroidUpdateBanner() {
   const { t } = useI18n();
   const apkVersion = typeof navigator === "undefined" ? null : parseProxoraAndroidVersion(navigator.userAgent);
-  const [skip, setSkip] = useState<string | null>(() =>
-    typeof window === "undefined" ? null : sessionStorage.getItem(SKIP_KEY),
-  );
-  const [skipBridge, setSkipBridge] = useState(false);
-  const [needsBridge, setNeedsBridge] = useState(false);
-
-  useEffect(() => {
-    setNeedsBridge(androidShellNeedsUpdate());
-    setSkipBridge(sessionStorage.getItem(SKIP_BRIDGE_KEY) === "1");
-  }, []);
+  const [skip, setSkip] = useState(() => readSkip(SKIP_KEY));
+  const [skipBridge, setSkipBridge] = useState(() => readSkip(SKIP_BRIDGE_KEY) === "1");
+  const needsBridge = androidShellNeedsUpdate();
 
   const { data } = useQuery({
     queryKey: ["android-update", apkVersion],
@@ -65,10 +74,10 @@ export function AndroidUpdateBanner() {
           variant="outline"
           onClick={() => {
             if (versionUpdate && data.latest) {
-              sessionStorage.setItem(SKIP_KEY, data.latest);
+              saveSkip(SKIP_KEY, data.latest);
               setSkip(data.latest);
             } else {
-              sessionStorage.setItem(SKIP_BRIDGE_KEY, "1");
+              saveSkip(SKIP_BRIDGE_KEY, "1");
               setSkipBridge(true);
             }
           }}

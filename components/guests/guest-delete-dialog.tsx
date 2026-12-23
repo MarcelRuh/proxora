@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -59,17 +59,6 @@ export function GuestDeleteDialog({
   const [pendingVolids, setPendingVolids] = useState<string[]>([]);
   const handledUpidRef = useRef<string | null>(null);
 
-  const { data, isLoading } = useQuery({
-    queryKey: ["backup-files", hostId],
-    queryFn: () => api<{ files: BackupFile[] }>(`/api/hosts/${hostId}/backups/files`),
-    enabled: open && canViewBackups,
-    staleTime: 30_000,
-  });
-
-  const files = useMemo(
-    () => backupsForGuest(data?.files ?? [], vmid, kind),
-    [data?.files, vmid, kind],
-  );
   const tracking = Boolean(upid);
   const { logLines, finished, errorMsg } = useProxmoxTask({
     hostId,
@@ -79,11 +68,22 @@ export function GuestDeleteDialog({
     failedFallback: t("common.failed"),
   });
   const locked = tracking && !finished && !errorMsg;
+  // The dialog closes itself once the final phase succeeded; the next opening resets the task.
+  const deleted = finished && phase === "delete";
+  const shown = open && !deleted;
 
-  useEffect(() => {
-    if (!upid || errorMsg || !finished) return;
-    if (handledUpidRef.current === upid) return;
-    handledUpidRef.current = upid;
+  const { data, isLoading } = useQuery({
+    queryKey: ["backup-files", hostId],
+    queryFn: () => api<{ files: BackupFile[] }>(`/api/hosts/${hostId}/backups/files`),
+    enabled: shown && canViewBackups,
+    staleTime: 30_000,
+  });
+
+  const files = useMemo(
+    () => backupsForGuest(data?.files ?? [], vmid, kind),
+    [data?.files, vmid, kind],
+  );
+  const settlePhase = useEffectEvent(() => {
     if (phase === "shutdown") {
       void runPhase("delete", pendingVolids);
       return;
@@ -94,10 +94,13 @@ export function GuestDeleteDialog({
     }
     toast.success(t("guest.deleted", { kind: kindLabel, id: vmid }));
     onFinished?.();
-    setOpen(false);
-    resetTask();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [finished, errorMsg, upid, phase]);
+  });
+
+  useEffect(() => {
+    if (!upid || !finished || handledUpidRef.current === upid) return;
+    handledUpidRef.current = upid;
+    settlePhase();
+  }, [finished, upid]);
 
   function resetTask() {
     setBusy(false);
@@ -116,7 +119,6 @@ export function GuestDeleteDialog({
   }
 
   async function runPhase(nextPhase: DeletePhase | undefined, backupVolids: string[]) {
-    setBusy(true);
     try {
       const res = await onConfirm(backupVolids, nextPhase);
       const nextUpid = isUpid(res.upid) ? res.upid : null;
@@ -149,7 +151,7 @@ export function GuestDeleteDialog({
       <span
         className="contents"
         onClick={() => {
-          if (!busy && !disabled) {
+          if ((!busy || deleted) && !disabled) {
             setSelected(new Set());
             setTypedId("");
             setShowArchives(false);
@@ -161,7 +163,7 @@ export function GuestDeleteDialog({
         {children}
       </span>
       <Dialog
-        open={open}
+        open={shown}
         onOpenChange={(next) => {
           if (!next && (busy || locked)) return;
           setOpen(next);
@@ -284,6 +286,7 @@ export function GuestDeleteDialog({
                   onClick={() => {
                     const volids = [...selected];
                     setPendingVolids(volids);
+                    setBusy(true);
                     void runPhase(undefined, volids);
                   }}
                 >

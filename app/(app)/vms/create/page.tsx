@@ -47,7 +47,7 @@ export default function CreateVmPage() {
     queryKey: ["hosts"],
     queryFn: () => api<{ hosts: PublicHost[] }>("/api/hosts"),
   });
-  const [form, setForm] = useState({
+  const [draft, setForm] = useState({
     hostId: "",
     node: "",
     vmid: 0,
@@ -67,18 +67,28 @@ export default function CreateVmPage() {
   });
   const [progress, setProgress] = useState<"idle" | "running" | "done" | "error">("idle");
   const [progressError, setProgressError] = useState<string | null>(null);
-  const [createUpid, setCreateUpid] = useState<string | null>(null);
+  const [created, setCreated] = useState<{
+    hostId: string;
+    node: string;
+    vmid: number;
+    upid: string;
+    startAfter: boolean;
+    nudgeCdBoot: boolean;
+  } | null>(null);
+  const createUpid = created?.upid ?? null;
   const [virtioDownload, setVirtioDownload] = useState<{
     upid: string;
     node: string;
     storage: string;
     filename: string;
-    status: "running" | "done" | "error";
-    error: string | null;
+    hostId: string;
+    applied: boolean;
   } | null>(null);
-  const [virtioBusy, setVirtioBusy] = useState(false);
-  const createdRef = useRef<{ hostId: string; node: string; vmid: number } | null>(null);
-  const autoVmidRef = useRef(0);
+  const [startingDownload, setStartingDownload] = useState(false);
+  const creatable = (hosts?.hosts ?? []).filter((host) => hostAllowsCreate(host, "vm"));
+  const form = !draft.hostId && creatable.length === 1 && creatable[0]
+    ? { ...draft, hostId: creatable[0].id }
+    : draft;
   const virtioDoneRef = useRef(false);
   const { data: options } = useCreateOptions(form.hostId, "dhcp", form.node);
   const windowsSelected = Boolean(form.iso && isWindowsIso(form.iso));
@@ -90,12 +100,7 @@ export default function CreateVmPage() {
   });
   const recommendedVirtio = virtioRec?.recommendedVirtio ?? VIRTIO_WIN_CATALOG_ITEM;
 
-  useEffect(() => {
-    const creatable = (hosts?.hosts ?? []).filter((host) => hostAllowsCreate(host, "vm"));
-    if (!form.hostId && creatable.length === 1 && creatable[0]) {
-      setForm((f) => ({ ...f, hostId: creatable[0]!.id }));
-    }
-  }, [hosts, form.hostId]);
+  const [appliedOptions, setAppliedOptions] = useState<typeof options>();
 
   const imageStores = useMemo(() => vmDiskStorages(options?.storage ?? []), [options]);
   const isos = useMemo(
@@ -125,38 +130,26 @@ export default function CreateVmPage() {
   });
   const luns = lunData?.items ?? [];
 
-  useEffect(() => {
-    if (!options) return;
-    const previousSuggestion = autoVmidRef.current;
-    setForm((f) => {
-      const node =
-        f.node && options.nodes.some((n) => n.node === f.node) ? f.node : (options.nodes[0]?.node ?? "");
-      const stores = vmDiskStorages(options.storage ?? []);
-      const storageList = stores.length ? stores : (options.storage ?? []);
-      const diskStorage =
-        f.diskStorage && storageList.some((s) => s.storage === f.diskStorage)
-          ? f.diskStorage
-          : (storageList[0]?.storage ?? "local-lvm");
-      const bridgeList = (options.bridges ?? []).map((b) => String(b.iface ?? "")).filter(Boolean);
-      const bridge = f.bridge && bridgeList.includes(f.bridge) ? f.bridge : (bridgeList[0] ?? "vmbr0");
-      const vmid = nextAutoVmid(f.vmid, options.nextid ?? 0, previousSuggestion);
-      const isoList = (options.isos ?? []).map((i) => String(i.volid ?? "")).filter(Boolean);
-      const iso = f.iso && isoList.includes(f.iso) ? f.iso : "";
-      const keptIso2 = f.iso2 && isoList.includes(f.iso2) && f.iso2 !== iso ? f.iso2 : "";
-      const iso2 =
-        keptIso2 || (iso && isWindowsIso(iso) ? suggestVirtioIso(isoList, iso) : "");
-      const next = { ...f, node, diskStorage, bridge, vmid, iso, iso2 };
-      return next.node === f.node &&
-        next.diskStorage === f.diskStorage &&
-        next.bridge === f.bridge &&
-        next.vmid === f.vmid &&
-        next.iso === f.iso &&
-        next.iso2 === f.iso2
-        ? f
-        : next;
-    });
-    autoVmidRef.current = options.nextid ?? 0;
-  }, [options]);
+  // Reconcile fresh host data once, preserving manual choices on refetch.
+  if (options && options !== appliedOptions) {
+    const previousSuggestion = appliedOptions?.nextid ?? 0;
+    setAppliedOptions(options);
+    const f = form;
+    const node =
+      f.node && options.nodes.some((n) => n.node === f.node) ? f.node : (options.nodes[0]?.node ?? "");
+    const storageList = imageStores.length ? imageStores : (options.storage ?? []);
+    const diskStorage =
+      f.diskStorage && storageList.some((s) => s.storage === f.diskStorage)
+        ? f.diskStorage
+        : (storageList[0]?.storage ?? "local-lvm");
+    const bridge = f.bridge && bridges.includes(f.bridge) ? f.bridge : (bridges[0] ?? "vmbr0");
+    const vmid = nextAutoVmid(f.vmid, options.nextid ?? 0, previousSuggestion);
+    const iso = f.iso && isos.includes(f.iso) ? f.iso : "";
+    const keptIso2 = f.iso2 && isos.includes(f.iso2) && f.iso2 !== iso ? f.iso2 : "";
+    const iso2 =
+      keptIso2 || (iso && isWindowsIso(iso) ? suggestVirtioIso(isos, iso) : "");
+    setForm({ ...f, node, diskStorage, bridge, vmid, iso, iso2 });
+  }
 
   const create = useMutation({
     mutationFn: () => {
@@ -187,13 +180,12 @@ export default function CreateVmPage() {
     },
     onMutate: () => {
       setProgressError(null);
-      setCreateUpid(null);
+      setCreated(null);
       setProgress("running");
     },
     onSuccess: (res) => {
       const node = res.node || form.node || options?.nodes[0]?.node || "";
       const vmid = res.vmid || form.vmid || options?.nextid || 0;
-      createdRef.current = { hostId: form.hostId, node, vmid };
       const upid = isUpid(res.upid) ? res.upid : null;
       if (!upid) {
         setProgressError(t("common.failed"));
@@ -201,7 +193,11 @@ export default function CreateVmPage() {
         return;
       }
       void invalidateDashboardQueries(qc);
-      setCreateUpid(upid);
+      setCreated({
+        hostId: form.hostId, node, vmid, upid,
+        startAfter: form.startAfter,
+        nudgeCdBoot: windowsSelected && form.startAfter,
+      });
     },
     onError: (e: Error) => {
       setProgressError(e.message);
@@ -209,40 +205,36 @@ export default function CreateVmPage() {
     },
   });
 
-  const progressRef = useRef(progress);
-  progressRef.current = progress;
-
   const virtioTask = useProxmoxTask({
-    hostId: form.hostId,
+    hostId: virtioDownload?.hostId ?? form.hostId,
     node: virtioDownload?.node ?? "",
     upid: virtioDownload?.upid ?? null,
-    open: Boolean(virtioDownload && virtioDownload.status === "running"),
+    open: Boolean(virtioDownload),
     failedFallback: t("iso.downloadFailed"),
   });
 
-  useEffect(() => {
-    if (!virtioDownload || virtioDownload.status !== "running") return;
-    if (virtioTask.errorMsg) {
-      setVirtioDownload((cur) => (cur ? { ...cur, status: "error", error: virtioTask.errorMsg } : cur));
-      setVirtioBusy(false);
-      return;
+  const virtioBusy = startingDownload || virtioTask.tracking;
+  if (virtioDownload && virtioTask.finished && !virtioDownload.applied) {
+    setVirtioDownload({ ...virtioDownload, applied: true });
+    if (virtioDownload.hostId === form.hostId && virtioDownload.node === node) {
+      const expected = isoVolid(virtioDownload.storage, virtioDownload.filename);
+      setForm((f) => ({ ...f, iso2: expected }));
     }
-    if (!virtioTask.finished || virtioDoneRef.current) return;
+  }
+
+  useEffect(() => {
+    if (!virtioDownload?.applied || virtioDoneRef.current) return;
     virtioDoneRef.current = true;
-    const expected = isoVolid(virtioDownload.storage, virtioDownload.filename);
-    setForm((f) => ({ ...f, iso2: expected }));
-    setVirtioDownload((cur) => (cur ? { ...cur, status: "done", error: null } : cur));
-    setVirtioBusy(false);
+    const { hostId } = virtioDownload;
     toast.success(t("iso.downloadDone"));
-    void qc.invalidateQueries({ queryKey: ["options-media", form.hostId] });
-    void qc.invalidateQueries({ queryKey: ["options", form.hostId] });
-    void qc.invalidateQueries({ queryKey: ["iso-images", form.hostId] });
-    void qc.invalidateQueries({ queryKey: ["virtio-recommended", form.hostId] });
-  }, [virtioDownload, virtioTask.errorMsg, virtioTask.finished, form.hostId, qc, t]);
+    for (const key of ["options-media", "options", "iso-images", "virtio-recommended"]) {
+      void qc.invalidateQueries({ queryKey: [key, hostId] });
+    }
+  }, [virtioDownload, qc, t]);
 
   async function downloadVirtioIso() {
     if (!form.hostId || virtioBusy) return;
-    setVirtioBusy(true);
+    setStartingDownload(true);
     virtioDoneRef.current = false;
     setVirtioDownload(null);
     try {
@@ -271,39 +263,39 @@ export default function CreateVmPage() {
         node: res.node || catalog.node,
         storage,
         filename: item.filename,
-        status: "running",
-        error: null,
+        hostId: form.hostId,
+        applied: false,
       });
     } catch (e) {
-      setVirtioBusy(false);
       toast.error(e instanceof Error ? e.message : t("common.failed"));
+    } finally {
+      setStartingDownload(false);
     }
   }
 
   const closeProgress = useCallback(() => {
-    if (progressRef.current === "running") return;
-    const target = progressRef.current === "done" ? createdRef.current : null;
+    if (progress === "running") return;
+    const target = progress === "done" ? created : null;
     setProgress("idle");
     setProgressError(null);
-    setCreateUpid(null);
+    setCreated(null);
     if (target) {
       window.setTimeout(() => {
         visitGuestDetail("vm", target.hostId, target.node, target.vmid);
       }, 0);
     }
-  }, []);
+  }, [created, progress]);
 
-  const created = createdRef.current;
   const follow = useCreateTaskFollow({
     kind: "vm",
     hostId: created?.hostId || form.hostId,
     node: created?.node || form.node,
     vmid: created?.vmid || form.vmid,
     createUpid,
-    startAfter: form.startAfter,
+    startAfter: created?.startAfter ?? false,
     open: progress === "running" && Boolean(createUpid),
     failedFallback: t("common.failed"),
-    nudgeCdBoot: Boolean(form.iso && isWindowsIso(form.iso) && form.startAfter),
+    nudgeCdBoot: created?.nudgeCdBoot ?? false,
     onAllDone: () => {
       toast.success(t("vms.created"));
       setProgress("done");
@@ -342,7 +334,7 @@ export default function CreateVmPage() {
               createOnly
               kind="vm"
               onChange={(hostId) => {
-                autoVmidRef.current = 0;
+                setAppliedOptions(undefined);
                 setForm({
                   ...form,
                   hostId,
@@ -446,10 +438,10 @@ export default function CreateVmPage() {
                   type="button"
                   size="sm"
                   variant="outline"
-                  disabled={virtioBusy || Boolean(virtioDownload && virtioDownload.status === "running")}
+                  disabled={virtioBusy}
                   onClick={() => void downloadVirtioIso()}
                 >
-                  {virtioBusy || virtioDownload?.status === "running"
+                  {virtioBusy
                     ? t("create.virtioDownloading")
                     : t(virtioIsUpdate ? "create.virtioUpdate" : "create.virtioDownload", {
                         version: recommendedVirtio.version,
@@ -584,14 +576,14 @@ export default function CreateVmPage() {
       />
       <CreateProgressDialog
         open={Boolean(virtioDownload)}
-        locked={virtioDownload?.status === "running"}
-        finished={virtioDownload?.status === "done"}
-        error={virtioDownload?.error ?? null}
+        locked={virtioTask.tracking}
+        finished={virtioTask.finished}
+        error={virtioTask.errorMsg}
         title={t("create.virtioDownloadTitle")}
         detail={virtioDownload?.filename ?? recommendedVirtio.filename}
         lines={virtioTask.logLines}
         onClose={() => {
-          if (virtioDownload?.status === "running") return;
+          if (virtioTask.tracking) return;
           setVirtioDownload(null);
         }}
       />

@@ -236,9 +236,12 @@ export function CommunityScriptsPanel({
     if (stored) setSortState(stored);
   }, []);
 
-  useEffect(() => {
+  const filterKey = JSON.stringify([debounced, categoryId, kinds, flags, sort]);
+  const [pagedFilter, setPagedFilter] = useState(filterKey);
+  if (pagedFilter !== filterKey) {
+    setPagedFilter(filterKey);
     setVisible(PAGE_SIZE);
-  }, [debounced, categoryId, kinds, flags, sort]);
+  }
 
   function setSort(next: CommunityScriptSort) {
     setSortState(next);

@@ -1,6 +1,6 @@
 {
   "name": "proxora",
-  "version": "2.7.7",
+  "version": "2.7.8",
   "private": true,
   "description": "Proxora – central management for independent Proxmox VE hosts",
   "license": "MIT",
@@ -17,7 +17,7 @@
     "build:server": "esbuild server/index.ts --bundle --platform=node --format=cjs --packages=external --outfile=dist/server.cjs --tsconfig=tsconfig.json",
     "build:seed": "esbuild prisma/seed.ts --bundle --platform=node --format=cjs --packages=external --outfile=dist/seed.cjs --tsconfig=tsconfig.json",
     "start": "node dist/server.cjs",
-    "lint": "eslint .",
+    "lint": "eslint . --max-warnings=0",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -26,9 +26,6 @@
     "db:dev": "prisma migrate dev",
     "db:seed": "tsx prisma/seed.ts",
     "postinstall": "prisma generate"
-  },
-  "prisma": {
-    "seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
     "@novnc/novnc": "^1.6.0",
@@ -70,6 +67,7 @@
     "@types/ssh2": "^1.15.6",
     "@types/ws": "^8.18.1",
     "concurrently": "^10.0.5",
+    "dotenv": "16.6.1",
     "esbuild": "^0.28.2",
     "eslint": "^9",
     "eslint-config-next": "16.3.3",

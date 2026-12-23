@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -9,8 +9,8 @@ import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ConfirmAction } from "@/components/confirm-action";
 import { ProxmoxTaskProgress } from "@/components/backups/task-progress";
+import { isTaskSettled, taskOutcome, type TaskStatus } from "@/components/tasks/task-outcome";
 import { api } from "@/lib/api";
-import { isFailedTaskExit } from "@/lib/backup-tasks";
 import { normalizeProxmoxTaskLog } from "@/lib/backup";
 import { useI18n } from "@/components/i18n/locale-provider";
 import { useCan } from "@/components/auth/session-user";
@@ -34,7 +34,7 @@ type CatalogPayload = {
 };
 
 type TaskPayload = {
-  status: { status?: string; exitstatus?: string };
+  status: TaskStatus;
   log: Array<{ n: number; t: string }>;
 };
 
@@ -49,23 +49,23 @@ type Job = {
 export function IsoImagePanel({ hostId }: { hostId: string }) {
   const { t } = useI18n();
   const canDelete = useCan("storage.delete");
-  const [node, setNode] = useState("");
-  const [storage, setStorage] = useState("");
+  const [nodeChoice, setNodeChoice] = useState({ hostId, node: "" });
+  const [storageChoice, setStorageChoice] = useState("");
   const [query, setQuery] = useState("");
   const [state, setState] = useState("all");
   const [customUrl, setCustomUrl] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [job, setJob] = useState<Job | null>(null);
-  const [finished, setFinished] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const settledRef = useRef(false);
+  const [completedUpid, setCompletedUpid] = useState<string | null>(null);
+  const settledUpidRef = useRef<string | null>(null);
+  const chosenNode = nodeChoice.hostId === hostId ? nodeChoice.node : "";
 
   const qc = useQueryClient();
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ["iso-images", hostId, node],
+    queryKey: ["iso-images", hostId, chosenNode],
     enabled: Boolean(hostId),
     queryFn: () => {
-      const q = node ? `?node=${encodeURIComponent(node)}` : "";
+      const q = chosenNode ? `?node=${encodeURIComponent(chosenNode)}` : "";
       return api<CatalogPayload>(`/api/hosts/${hostId}/isos${q}`);
     },
     staleTime: 20_000,
@@ -78,13 +78,8 @@ export function IsoImagePanel({ hostId }: { hostId: string }) {
     staleTime: 60_000,
   });
 
-  useEffect(() => {
-    if (!data) return;
-    setNode((current) => current || data.node || data.nodes[0] || "");
-    setStorage((current) =>
-      current && data.storages.includes(current) ? current : (data.storages[0] ?? ""),
-    );
-  }, [data]);
+  const node = chosenNode || data?.node || data?.nodes[0] || "";
+  const storage = data?.storages.includes(storageChoice) ? storageChoice : (data?.storages[0] ?? "");
 
   function volidsFor(row: IsoPackageRow): string[] {
     if (row.installedVolids.length) return row.installedVolids;
@@ -100,7 +95,7 @@ export function IsoImagePanel({ hostId }: { hostId: string }) {
       qc.invalidateQueries({ queryKey: ["iso-images-usage", hostId] }),
     ]);
   }
-  const rows = data?.catalog ?? [];
+  const rows = useMemo(() => data?.catalog ?? [], [data?.catalog]);
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return rows.filter((row) => {
@@ -115,7 +110,6 @@ export function IsoImagePanel({ hostId }: { hostId: string }) {
     });
   }, [rows, query, state]);
 
-  const tracking = Boolean(job?.upid) && !finished && !errorMsg;
   const pollNode = job?.node || node;
   const { data: task } = useQuery({
     queryKey: ["iso-image-task", hostId, pollNode, job?.upid],
@@ -124,47 +118,47 @@ export function IsoImagePanel({ hostId }: { hostId: string }) {
       api<TaskPayload>(
         `/api/hosts/${hostId}/templates/task?node=${encodeURIComponent(pollNode)}&upid=${encodeURIComponent(job!.upid)}`,
       ),
-    refetchInterval: tracking ? 1200 : false,
+    refetchInterval: (query) => (isTaskSettled(query.state.data?.status) ? false : 1200),
   });
 
   const logLines = normalizeProxmoxTaskLog(task?.log).map((l) => l.t);
-  const showProgress = Boolean(job) || busy;
+  const settled = job !== null && isTaskSettled(task?.status);
+  const errorMsg = job ? taskOutcome(task?.status, t("iso.downloadFailed")).errorMsg : null;
+  // A successful download only counts as finished once the replaced files are cleaned up.
+  const finished = job !== null && completedUpid === job.upid;
+  const busy = submitting || (job !== null && !finished && !errorMsg);
+  const showProgress = job !== null || submitting;
 
-  useEffect(() => {
-    if (!task?.status || finished || errorMsg || settledRef.current || !job) return;
-    const st = task.status;
-    if (!st.status || st.status === "running") return;
-    settledRef.current = true;
-    if (isFailedTaskExit(st)) {
-      const message = st.exitstatus || t("iso.downloadFailed");
-      setErrorMsg(message);
-      setBusy(false);
-      toast.error(message);
+  async function removeReplaced(done: Job) {
+    if (!canDelete) return;
+    for (const volid of done.replaceVolids.filter((item) => !item.endsWith(done.filename))) {
+      try {
+        await api(`/api/hosts/${hostId}/isos`, {
+          method: "POST",
+          body: JSON.stringify({ action: "delete", node: done.node, volid }),
+        });
+      } catch {
+        /* keep the new file even if old cleanup fails */
+      }
+    }
+  }
+
+  const settleJob = useEffectEvent(async (done: Job, failure: string | null) => {
+    if (failure) {
+      toast.error(failure);
       return;
     }
-    void (async () => {
-      const oldFiles = canDelete
-        ? job.replaceVolids.filter(
-            (volid) => !volid.endsWith(`/${job.filename}`) && !volid.endsWith(job.filename),
-          )
-        : [];
-      for (const volid of oldFiles) {
-        try {
-          await api(`/api/hosts/${hostId}/isos`, {
-            method: "POST",
-            body: JSON.stringify({ action: "delete", node: job.node, volid }),
-          });
-        } catch {
-          /* keep the new file even if old cleanup fails */
-        }
-      }
-      setFinished(true);
-      setBusy(false);
-      toast.success(job.kind === "update" ? t("iso.updateDone") : t("iso.downloadDone"));
-      void refreshCatalog();
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [task]);
+    await removeReplaced(done);
+    setCompletedUpid(done.upid);
+    toast.success(done.kind === "update" ? t("iso.updateDone") : t("iso.downloadDone"));
+    void refreshCatalog();
+  });
+
+  useEffect(() => {
+    if (!job || !settled || settledUpidRef.current === job.upid) return;
+    settledUpidRef.current = job.upid;
+    void settleJob(job, errorMsg);
+  }, [job, settled, errorMsg]);
 
   useEffect(() => {
     if (!finished) return;
@@ -172,24 +166,16 @@ export function IsoImagePanel({ hostId }: { hostId: string }) {
       clearJob();
     }, 800);
     return () => window.clearTimeout(timer);
-     
   }, [finished]);
 
   function clearJob() {
-    setBusy(false);
     setJob(null);
-    setFinished(false);
-    setErrorMsg(null);
-    settledRef.current = false;
   }
 
   async function startDownload(row: IsoPackageRow, kind: "download" | "update") {
     if (!node || !storage || !row.url || !row.latestFilename) return;
-    setBusy(true);
+    setSubmitting(true);
     setJob(null);
-    setFinished(false);
-    setErrorMsg(null);
-    settledRef.current = false;
     try {
       const res = await api<{ upid?: string; node?: string }>(`/api/hosts/${hostId}/isos`, {
         method: "POST",
@@ -204,8 +190,9 @@ export function IsoImagePanel({ hostId }: { hostId: string }) {
         replaceVolids: kind === "update" ? volidsFor(row) : [],
       });
     } catch (e) {
-      setBusy(false);
       toast.error(e instanceof Error ? e.message : t("common.failed"));
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -213,11 +200,8 @@ export function IsoImagePanel({ hostId }: { hostId: string }) {
     const url = customUrl.trim();
     const filename = filenameFromUrl(url);
     if (!node || !storage || !url) return;
-    setBusy(true);
+    setSubmitting(true);
     setJob(null);
-    setFinished(false);
-    setErrorMsg(null);
-    settledRef.current = false;
     try {
       const res = await api<{ upid?: string; node?: string; filename?: string }>(`/api/hosts/${hostId}/isos`, {
         method: "POST",
@@ -233,15 +217,16 @@ export function IsoImagePanel({ hostId }: { hostId: string }) {
       });
       setCustomUrl("");
     } catch (e) {
-      setBusy(false);
       toast.error(e instanceof Error ? e.message : t("common.failed"));
+    } finally {
+      setSubmitting(false);
     }
   }
 
   async function deleteInstalled(row: IsoPackageRow) {
     const volids = volidsFor(row);
     if (!node || !volids.length) throw new Error(t("common.failed"));
-    setBusy(true);
+    setSubmitting(true);
     try {
       for (const volid of volids) {
         await api(`/api/hosts/${hostId}/isos`, {
@@ -252,7 +237,7 @@ export function IsoImagePanel({ hostId }: { hostId: string }) {
       toast.success(t("iso.deleted"));
       await refreshCatalog();
     } finally {
-      setBusy(false);
+      setSubmitting(false);
     }
   }
 
@@ -262,7 +247,7 @@ export function IsoImagePanel({ hostId }: { hostId: string }) {
     <div className="grid gap-3">
       <div className="flex flex-wrap gap-2">
         {(data?.nodes.length ?? 0) > 1 ? (
-          <select className={selectClass} value={node} onChange={(e) => setNode(e.target.value)}>
+          <select className={selectClass} value={node} onChange={(e) => setNodeChoice({ hostId, node: e.target.value })}>
             {(data?.nodes ?? []).map((n) => (
               <option key={n} value={n}>
                 {n}
@@ -273,7 +258,7 @@ export function IsoImagePanel({ hostId }: { hostId: string }) {
         <select
           className={selectClass}
           value={storage}
-          onChange={(e) => setStorage(e.target.value)}
+          onChange={(e) => setStorageChoice(e.target.value)}
           disabled={!data?.storages.length}
         >
           {(data?.storages ?? []).map((s) => (

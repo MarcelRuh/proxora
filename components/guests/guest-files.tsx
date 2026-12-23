@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import {
   ArrowUp,
   ChevronRight,
@@ -129,6 +129,19 @@ function formatMtime(value: number | null): string {
   }
 }
 
+/** Limits progress renders during a transfer; forced updates always pass. */
+function createProgressGate(intervalMs = 150) {
+  let last = 0;
+  return {
+    pass(force: boolean): boolean {
+      const now = Date.now();
+      if (!force && now - last < intervalMs) return false;
+      last = now;
+      return true;
+    },
+  };
+}
+
 export function GuestFilesPanel({
   hostId,
   node,
@@ -183,9 +196,8 @@ export function GuestFilesPanel({
   } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const rateRef = useRef<ReturnType<typeof createRateTracker> | null>(null);
-  const lastUiRef = useRef(0);
+  const progressGateRef = useRef<ReturnType<typeof createProgressGate> | null>(null);
   const opened = useRef(false);
-  const listRef = useRef<HTMLDivElement>(null);
   const [listScroll, setListScroll] = useState({ top: 0, height: 480 });
 
   const apiPath = `/api/hosts/${hostId}/${kind === "vm" ? "vms" : "lxc"}/${encodeURIComponent(node)}/${vmid}/files`;
@@ -193,13 +205,22 @@ export function GuestFilesPanel({
   const crumbs = guestPathCrumbs(path);
   const parent = guestPathParent(path);
   const connected = via !== null;
+  const agentOpens = kind === "vm" && running && Boolean(agentEnabled) && !windows;
+  const sshVisible = showSsh || !agentOpens;
   const maxBytes = via === "agent" ? AGENT_FILE_MAX_BYTES : null;
   const transferring = Boolean(transfer);
   const canWrite = useCan(guestFilePermission(kind, "write"), hostId, { hostId, kind, vmid });
   const entryWindow = useMemo(
     () =>
       entries.length > 80
-        ? windowRows(entries, listScroll.top, listScroll.height, FILE_ROW_ESTIMATE_PX, GUEST_TABLE_OVERSCAN)
+        ? windowRows(
+            entries,
+            // A shorter listing must not leave the window behind the last row.
+            Math.min(listScroll.top, Math.max(0, entries.length * FILE_ROW_ESTIMATE_PX - listScroll.height)),
+            listScroll.height,
+            FILE_ROW_ESTIMATE_PX,
+            GUEST_TABLE_OVERSCAN,
+          )
         : {
             start: 0,
             end: entries.length,
@@ -210,11 +231,14 @@ export function GuestFilesPanel({
     [entries, listScroll],
   );
 
-  useEffect(() => {
-    setListScroll((prev) => ({ ...prev, top: 0 }));
-    const el = listRef.current;
-    if (el) setListScroll({ top: 0, height: el.clientHeight || 480 });
-  }, [path, entries.length]);
+  // The list element is keyed by path, so every directory starts at the top and is measured anew.
+  const measureList = useCallback((el: HTMLDivElement) => {
+    const measure = () => setListScroll({ top: el.scrollTop, height: el.clientHeight || 480 });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   async function request(op: "list" | "read" | "write" | "mkdir" | "delete" | "rename" | "transfer-ticket", extra: Record<string, unknown> = {}) {
     const mode = extra.via === "sftp" || session ? "sftp" : "agent";
@@ -242,6 +266,10 @@ export function GuestFilesPanel({
 
   async function loadDir(nextPath: string, mode: "agent" | "sftp", creds?: Session | null) {
     setBusy(true);
+    return listDir(nextPath, mode, creds);
+  }
+
+  async function listDir(nextPath: string, mode: "agent" | "sftp", creds?: Session | null) {
     try {
       const result = await api<GuestFileResult>(apiPath, {
         method: "POST",
@@ -274,16 +302,16 @@ export function GuestFilesPanel({
     }
   }
 
+  const openWithAgent = useEffectEvent(() => {
+    void listDir("/", "agent");
+  });
+
+  // Open once per guest, and never replace a connection that already exists.
   useEffect(() => {
-    if (opened.current) return;
-    if (windows || kind !== "vm" || !running || !agentEnabled) {
-      setShowSsh(true);
-      return;
-    }
+    if (!agentOpens || connected || opened.current) return;
     opened.current = true;
-    void loadDir("/", "agent");
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- open once per guest
-  }, [kind, running, hostId, node, vmid, windows]);
+    openWithAgent();
+  }, [agentOpens, connected]);
 
   async function connect() {
     const next: Session = {
@@ -330,15 +358,13 @@ export function GuestFilesPanel({
 
   function beginTransfer(name: string, total: number) {
     rateRef.current = createRateTracker();
-    lastUiRef.current = 0;
+    progressGateRef.current = createProgressGate();
     setTransfer({ name, sent: 0, total, bytesPerSec: 0, etaSeconds: null });
   }
 
   function reportProgress(name: string, sent: number, total: number, force = false) {
     const sample = rateRef.current?.update(sent, total) ?? { bytesPerSec: 0, etaSeconds: null };
-    const now = Date.now();
-    if (!force && now - lastUiRef.current < 150 && sent < total) return;
-    lastUiRef.current = now;
+    if (progressGateRef.current?.pass(force || sent >= total) === false) return;
     setTransfer({ name, sent, total, bytesPerSec: sample.bytesPerSec, etaSeconds: sample.etaSeconds });
   }
 
@@ -743,7 +769,7 @@ export function GuestFilesPanel({
         ) : null}
         {agentError && !connected ? <p className="px-4 py-3 text-sm text-destructive">{agentError}</p> : null}
 
-        {!connected && showSsh ? (
+        {!connected && sshVisible ? (
           <div className="grid gap-3 border-b border-border p-4 sm:grid-cols-2">
             <p className="text-sm text-muted-foreground sm:col-span-2">
               {kind === "lxc" ? t("files.lxcNeedsSsh") : t("files.sshFallback")}
@@ -830,11 +856,11 @@ export function GuestFilesPanel({
           </div>
         ) : null}
 
-        {kind === "vm" && !connected && !showSsh && busy ? (
+        {!connected && !sshVisible && !agentError ? (
           <p className="px-4 py-6 text-sm text-muted-foreground">{t("files.opening")}</p>
         ) : null}
 
-        {kind === "vm" && !connected && agentError && !showSsh ? (
+        {!connected && !sshVisible && agentError ? (
           <div className="px-4 py-3">
             <Button size="sm" variant="outline" onClick={() => setShowSsh(true)}>
               {t("files.useSsh")}
@@ -1018,7 +1044,8 @@ export function GuestFilesPanel({
                   ))
                 : null}
               <div
-                ref={listRef}
+                key={path}
+                ref={measureList}
                 className={fill ? "min-h-0 flex-1 overflow-auto" : "max-h-[28rem] overflow-auto"}
                 onScroll={(event) => {
                   const el = event.currentTarget;

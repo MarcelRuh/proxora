@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -26,7 +26,6 @@ export function GuestConsoleWindow({ kind }: { kind: "vm" | "lxc" }) {
   const guest = { hostId: params.hostId, kind, vmid: Number(params.vmid) };
   const can = useCan(kind === "vm" ? "vm.console" : "lxc.console", params.hostId, guest);
   const canConfig = useCan("vm.config", params.hostId, guest);
-  const [mode, setMode] = useState<"vga" | "serial">(kind === "vm" ? "vga" : "serial");
   const path = `/api/hosts/${params.hostId}/${kind === "vm" ? "vms" : "lxc"}/${params.node}/${params.vmid}`;
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["guest", kind, params.hostId, params.node, params.vmid],
@@ -49,11 +48,7 @@ export function GuestConsoleWindow({ kind }: { kind: "vm" | "lxc" }) {
   const paused = runState === "paused";
   const hasGraphics = kind !== "vm" || vmHasGraphics(config.vga);
   const name = String(config.name ?? config.hostname ?? status.name ?? params.vmid);
-  const vga = kind === "vm" && mode === "vga" && hasGraphics;
-
-  useEffect(() => {
-    if (kind === "vm" && data?.config && !hasGraphics) setMode("serial");
-  }, [kind, data?.config, hasGraphics]);
+  const vga = kind === "vm" && hasGraphics;
 
   useEffect(() => {
     document.title = t("guest.consoleWindow", { id: params.vmid, name });
@@ -80,14 +75,9 @@ export function GuestConsoleWindow({ kind }: { kind: "vm" | "lxc" }) {
         </div>
         {kind === "vm" ? (
           <div className="flex gap-1">
-            <Button
-              size="sm"
-              variant={mode === "vga" ? "default" : "outline"}
-              disabled={!hasGraphics}
-              onClick={() => setMode("vga")}
-            >
-              {t("guest.consoleVga")}
-            </Button>
+            <span className="self-center px-2 text-xs text-muted-foreground">
+              {t(vga ? "guest.consoleVga" : "guest.consoleSerial")}
+            </span>
             <Button
               size="sm"
               variant="outline"

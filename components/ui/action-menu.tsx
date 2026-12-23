@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -41,29 +41,28 @@ export function ActionMenu({
   const menuRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
-  const [pos, setPos] = useState({ top: 0, left: 0 });
 
-  function place() {
+  const place = useCallback(() => {
     const button = triggerRef.current;
-    if (!button) return;
+    const menu = menuRef.current;
+    if (!button || !menu) return;
     const rect = button.getBoundingClientRect();
-    const width = menuWidth;
-    const left =
-      align === "end"
-        ? Math.min(Math.max(VIEWPORT_PAD, rect.right - width), window.innerWidth - width - VIEWPORT_PAD)
-        : Math.min(Math.max(VIEWPORT_PAD, rect.left), window.innerWidth - width - VIEWPORT_PAD);
-    const estimatedHeight = menuRef.current?.offsetHeight ?? 280;
+    const width = menu.offsetWidth || menuWidth;
+    const edge = align === "end" ? rect.right - width : rect.left;
+    const left = Math.max(VIEWPORT_PAD, Math.min(edge, window.innerWidth - width - VIEWPORT_PAD));
+    const estimatedHeight = menu.offsetHeight || 280;
     const below = rect.bottom + 4;
     const above = rect.top - estimatedHeight - 4;
     const top =
       below + estimatedHeight > window.innerHeight - VIEWPORT_PAD && above > VIEWPORT_PAD ? above : below;
-    setPos({ top, left });
-  }
+    menu.style.top = `${top}px`;
+    menu.style.left = `${left}px`;
+  }, [align, menuWidth]);
 
   useLayoutEffect(() => {
     if (!open) return;
     place();
-  }, [open, align, menuWidth]);
+  }, [open, place]);
 
   useEffect(() => {
     if (!open) return;
@@ -88,7 +87,7 @@ export function ActionMenu({
       window.removeEventListener("resize", onReposition);
       window.removeEventListener("scroll", onReposition, true);
     };
-  }, [open, align, menuWidth]);
+  }, [open, place]);
 
   return (
     <>
@@ -118,7 +117,7 @@ export function ActionMenu({
                   : "hidden",
                 contentClassName,
               )}
-              style={{ top: pos.top, left: pos.left, width: menuWidth }}
+              style={{ width: menuWidth, maxWidth: `calc(100vw - ${2 * VIEWPORT_PAD}px)` }}
             >
               {children}
             </div>,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { isUpid } from "@/lib/guest-task";
 import { useProxmoxTask } from "@/components/tasks/use-proxmox-task";
@@ -41,23 +41,20 @@ export function useCreateTaskFollow({
   onAllDone: () => void;
   onFailed: (message: string) => void;
 }) {
-  const [phase, setPhase] = useState<CreateTaskPhase>("create");
-  const [upid, setUpid] = useState<string | null>(null);
-  const startedRef = useRef(false);
-  const doneRef = useRef(false);
-  const nudgedRef = useRef(false);
-  const onAllDoneRef = useRef(onAllDone);
-  const onFailedRef = useRef(onFailed);
-  onAllDoneRef.current = onAllDone;
-  onFailedRef.current = onFailed;
+  const [startTask, setStartTask] = useState<{ createUpid: string; upid: string } | null>(null);
+  const startUpid = startTask?.createUpid === createUpid ? startTask.upid : null;
+  const phase: CreateTaskPhase = startUpid ? "start" : "create";
+  const upid = startUpid ?? createUpid;
+  const started = useRef<string | null>(null);
+  const settled = useRef<string | null>(null);
+  const active = useRef<string | null>(null);
+  const finish = useEffectEvent(onAllDone);
+  const fail = useEffectEvent(onFailed);
 
   useEffect(() => {
-    setPhase("create");
-    setUpid(createUpid);
-    startedRef.current = false;
-    doneRef.current = false;
-    nudgedRef.current = false;
-  }, [createUpid]);
+    active.current = open ? createUpid : null;
+    return () => { active.current = null; };
+  }, [open, createUpid]);
 
   const task = useProxmoxTask({
     hostId,
@@ -68,41 +65,43 @@ export function useCreateTaskFollow({
   });
 
   useEffect(() => {
-    if (task.errorMsg) onFailedRef.current(task.errorMsg);
-  }, [task.errorMsg]);
-
-  useEffect(() => {
-    if (!task.finished || doneRef.current) return;
+    if (!open || !createUpid || settled.current === createUpid) return;
+    if (task.errorMsg) {
+      settled.current = createUpid;
+      fail(task.errorMsg);
+      return;
+    }
+    if (!task.finished) return;
     if (phase === "create" && startAfter) {
-      if (startedRef.current) return;
-      startedRef.current = true;
+      if (started.current === createUpid) return;
+      started.current = createUpid;
       const path = `/api/hosts/${hostId}/${kind === "lxc" ? "lxc" : "vms"}/${encodeURIComponent(node)}/${vmid}`;
       void api<{ upid?: unknown }>(path, {
         method: "POST",
         body: JSON.stringify({ action: "start", wait: false }),
       })
         .then((res) => {
-          const next = isUpid(res.upid) ? res.upid : null;
-          if (!next) {
-            doneRef.current = true;
-            onAllDoneRef.current();
-            return;
+          if (active.current !== createUpid) return;
+          if (isUpid(res.upid)) {
+            setStartTask({ createUpid, upid: res.upid });
+          } else {
+            settled.current = createUpid;
+            finish();
           }
-          setPhase("start");
-          setUpid(next);
         })
         .catch((err: unknown) => {
-          onFailedRef.current(err instanceof Error ? err.message : failedFallback);
+          if (active.current !== createUpid) return;
+          settled.current = createUpid;
+          fail(err instanceof Error ? err.message : failedFallback);
         });
       return;
     }
-    if (kind === "vm" && nudgeCdBootEnabled && !nudgedRef.current) {
-      nudgedRef.current = true;
+    settled.current = createUpid;
+    if (kind === "vm" && nudgeCdBootEnabled) {
       void nudgeCdBoot(hostId, node, vmid);
     }
-    doneRef.current = true;
-    onAllDoneRef.current();
-  }, [task.finished, phase, startAfter, hostId, kind, node, vmid, failedFallback, nudgeCdBootEnabled]);
+    finish();
+  }, [open, createUpid, task.errorMsg, task.finished, phase, startAfter, hostId, kind, node, vmid, failedFallback, nudgeCdBootEnabled]);
 
   return { logLines: task.logLines, phase };
 }

@@ -53,19 +53,31 @@ export function GuestFileEditor({
     if (textarea && gutterEl) gutterEl.scrollTop = textarea.scrollTop;
   }
 
-  function selectMatch(index: number, opts?: { focus?: boolean }) {
+  function revealRange(start: number, length: number) {
     const textarea = textareaRef.current;
-    if (!textarea || !matches.length) return;
+    if (!textarea) return;
+    textarea.setSelectionRange(start, start + length);
+    const line = value.slice(0, start).split("\n").length;
+    textarea.scrollTop = Math.max(0, (line - 4) * 20);
+    syncScroll();
+  }
+
+  function selectMatch(index: number) {
+    if (!matches.length) return;
     const next = ((index % matches.length) + matches.length) % matches.length;
     const start = matches[next];
     if (start == null) return;
     setActive(next);
-    if (opts?.focus !== false) textarea.focus();
-    const end = start + query.length;
-    textarea.setSelectionRange(start, end);
-    const line = value.slice(0, start).split("\n").length;
-    textarea.scrollTop = Math.max(0, (line - 4) * 20);
-    syncScroll();
+    revealRange(start, query.length);
+  }
+
+  /** A new search term always starts at its first match. */
+  function changeQuery(next: string) {
+    if (next === query) return;
+    setQuery(next);
+    setActive(0);
+    const first = matchStarts(value, next)[0];
+    if (first != null) revealRange(first, next.length);
   }
 
   useEffect(() => {
@@ -74,22 +86,12 @@ export function GuestFileEditor({
     findRef.current?.select();
   }, [findOpen]);
 
-  useEffect(() => {
-    if (!query) {
-      setActive(0);
-      return;
-    }
-    if (matches.length) selectMatch(0, { focus: false });
-    else setActive(0);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- jump to first match when query changes
-  }, [query]);
-
   function openFind() {
     setFindOpen(true);
     const textarea = textareaRef.current;
     if (textarea) {
       const selected = textarea.value.slice(textarea.selectionStart, textarea.selectionEnd);
-      if (selected && !selected.includes("\n")) setQuery(selected);
+      if (selected && !selected.includes("\n")) changeQuery(selected);
     }
   }
 
@@ -108,7 +110,7 @@ export function GuestFileEditor({
     if (e.key === "Enter") {
       e.preventDefault();
       if (!matches.length) return;
-      selectMatch(active + (e.shiftKey ? -1 : 1), { focus: false });
+      selectMatch(active + (e.shiftKey ? -1 : 1));
     }
     if (e.key === "Escape") {
       e.preventDefault();
@@ -128,7 +130,7 @@ export function GuestFileEditor({
             className="h-8"
             value={query}
             placeholder={t("files.findPlaceholder")}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => changeQuery(e.target.value)}
             onKeyDown={onFindKey}
             aria-label={t("files.find")}
           />
@@ -144,7 +146,7 @@ export function GuestFileEditor({
             size="icon"
             variant="ghost"
             disabled={!matches.length}
-            onClick={() => selectMatch(active - 1, { focus: false })}
+            onClick={() => selectMatch(active - 1)}
             aria-label={t("files.findPrev")}
           >
             <ChevronUp className="h-4 w-4" />
@@ -154,7 +156,7 @@ export function GuestFileEditor({
             size="icon"
             variant="ghost"
             disabled={!matches.length}
-            onClick={() => selectMatch(active + 1, { focus: false })}
+            onClick={() => selectMatch(active + 1)}
             aria-label={t("files.findNext")}
           >
             <ChevronDown className="h-4 w-4" />

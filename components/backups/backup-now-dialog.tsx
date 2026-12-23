@@ -30,7 +30,7 @@ export function BackupNowDialog({
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  const [storage, setStorage] = useState("");
+  const [storageChoice, setStorageChoice] = useState("");
   const [mode, setMode] = useState("snapshot");
   const [busy, setBusy] = useState(false);
   const [upid, setUpid] = useState<string | null>(null);
@@ -42,10 +42,7 @@ export function BackupNowDialog({
     staleTime: 60_000,
   });
   const storages = backups?.backupStorages ?? [];
-
-  useEffect(() => {
-    if (storages[0] && !storage) setStorage(storages[0]);
-  }, [storages, storage]);
+  const storage = storages.includes(storageChoice) ? storageChoice : (storages[0] ?? "");
 
   const { logLines, finished, errorMsg } = useBackupTask({
     hostId,
@@ -64,7 +61,6 @@ export function BackupNowDialog({
   useEffect(() => {
     if (!open || toastedRef.current || (!finished && !errorMsg)) return;
     toastedRef.current = true;
-    setBusy(false);
     if (finished) {
       toast.success(t("backup.done"));
       onDone?.();
@@ -99,8 +95,9 @@ export function BackupNowDialog({
       if (!res.upid) throw new Error(t("common.failed"));
       setUpid(res.upid);
     } catch (e) {
-      setBusy(false);
       toast.error(e instanceof Error ? e.message : t("common.failed"));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -153,7 +150,7 @@ export function BackupNowDialog({
             <div className="grid gap-3">
               <label className="text-sm">
                 {t("backup.storage")}
-                <select className={SELECT_CLASS} value={storage} onChange={(e) => setStorage(e.target.value)}>
+                <select className={SELECT_CLASS} value={storage} onChange={(e) => setStorageChoice(e.target.value)}>
                   {storages.map((s) => (
                     <option key={s} value={s}>
                       {s}

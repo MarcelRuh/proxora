@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { Dashboard, DashboardGuests, Guest } from "@/lib/types";
@@ -41,7 +41,6 @@ export function useDashboard() {
     staleTime: 60_000,
     placeholderData: (previous) => previous,
   });
-  const [probes, setProbes] = useState(0);
   const { data, refetch } = query;
   const tempMissing = Boolean(
     data?.hosts.items.some(
@@ -50,18 +49,14 @@ export function useDashboard() {
   );
   // At most two light follow-ups; the background cpu-temp watch fills the cache.
   useEffect(() => {
-    if (!data) return;
-    if (!tempMissing) {
-      setProbes(0);
-      return;
-    }
-    if (probes >= 2) return;
-    const id = setTimeout(() => {
-      setProbes((n) => n + 1);
-      void refetch();
+    if (!tempMissing) return;
+    let probes = 0;
+    const id = window.setInterval(() => {
+      if (++probes === 2) window.clearInterval(id);
+      void refetch({ cancelRefetch: false });
     }, 12_000);
-    return () => clearTimeout(id);
-  }, [data, refetch, tempMissing, probes]);
+    return () => window.clearInterval(id);
+  }, [refetch, tempMissing]);
   return query;
 }
 

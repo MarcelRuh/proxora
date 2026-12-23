@@ -4,16 +4,20 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [2.7.8] – 2026-12-23
+
 ### Changed
 
 - With upgrade and console rights, the dashboard and Updates page send `apt dist-upgrade && apt autoremove -y` once at the host root prompt. Confirm the upgrade in the terminal. Refresh package lists first and check for a required reboot afterwards. Upgrade-only grants keep the built-in Proxmox command.
 - New VMs, containers and clones reserve VMIDs 254 and 255 in the form and API. The next suggested ID after 253 is 256. Existing guests keep their IDs. Restores can retain an original or existing reserved ID. Third-party scripts choose their own IDs and now show a warning before launch. For static container addresses, the suggestion accounts for the selected network and its gateway.
-- The web build bundles the four fonts locally. CI checks the syntax of every shell script individually.
+- The web build bundles the four fonts locally. CI checks the syntax of every shell script individually and rejects new ESLint warnings.
+- React forms preserve manual choices when host data refreshes. Guest creation follows each task individually and ignores late replies from previous requests. Language and theme changes sync across tabs.
 
 ### Fixed
 
 - Manual SQL exports now use PostgreSQL 16 tools. The nightly service prunes only dated backups after a verified save and keeps all backups when retention is invalid.
-- Self-update cleanup leaves unrelated Docker resources intact even under disk pressure.
+- Self-update cleanup leaves unrelated Docker resources intact even under disk pressure. The web build no longer traces the entire project for runtime update files.
+- Prisma now reads its seed command from `prisma.config.ts`. Version bumps also update the desktop Cargo lockfile.
 - WireGuard status keeps separate rows for all peers and omits preshared keys. Compose starts the updated script even with an older cached sidecar image.
 
 ## [2.7.7] – 2026-12-09

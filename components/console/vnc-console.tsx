@@ -37,7 +37,12 @@ function focusRfb(container: HTMLElement | null, rfb: RfbInstance | null) {
 const toolbarSelectClass =
   "h-7 max-w-[11rem] rounded border border-foreground/15 bg-transparent px-1.5 text-[11px] text-slate-300 disabled:opacity-50";
 
-export function VncConsole({
+export function VncConsole(props: Props) {
+  const { hostId, node, vmid, running } = props;
+  return <VncSession key={JSON.stringify([hostId, node, vmid, running])} {...props} />;
+}
+
+function VncSession({
   hostId,
   node,
   vmid,
@@ -52,28 +57,23 @@ export function VncConsole({
   const containerRef = useRef<HTMLDivElement>(null);
   const rfbRef = useRef<RfbInstance | null>(null);
   const tRef = useRef(t);
-  tRef.current = t;
-  const [status, setStatus] = useState<"connecting" | "connected" | "disconnected" | "error">("connecting");
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
+  const [status, setStatus] = useState<"connecting" | "connected" | "disconnected" | "error">(running ? "connecting" : "disconnected");
   const [detail, setDetail] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
   const [savingKeyboard, setSavingKeyboard] = useState(false);
   const layout = parseQemuKeyboard(keyboard);
 
   useEffect(() => {
-    if (!running) {
-      rfbRef.current = null;
-      setStatus("disconnected");
-      setDetail(null);
-      return;
-    }
+    if (!running) return;
     const target = containerRef.current;
     if (!target) return;
     let cancelled = false;
     let socket: WebSocket | null = null;
     let attached = false;
     let releaseKeyboard: (() => void) | undefined;
-    setStatus("connecting");
-    setDetail(null);
 
     const proto = window.location.protocol === "https:" ? "wss" : "ws";
     const wsBase = process.env.NEXT_PUBLIC_WS_URL || `${proto}://${window.location.host}`;
@@ -322,7 +322,16 @@ export function VncConsole({
           >
             <ClipboardCopy className="h-3 w-3" />
           </Button>
-          <Button size="icon" variant="ghost" disabled={!running} onClick={() => setNonce((n) => n + 1)}>
+          <Button
+            size="icon"
+            variant="ghost"
+            disabled={!running}
+            onClick={() => {
+              setStatus("connecting");
+              setDetail(null);
+              setNonce((n) => n + 1);
+            }}
+          >
             <RefreshCw className="h-3 w-3" />
           </Button>
           <Button size="icon" variant="ghost" disabled={!running} onClick={() => void toggleFullscreen()}>

@@ -1,34 +1,22 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input, Label } from "@/components/ui/input";
 import { ProxmoxTaskProgress } from "@/components/backups/task-progress";
 import { api, isNetworkFetchError } from "@/lib/api";
-import { backupsForGuestNewestFirst, guestNeedsStopForRestore, normalizeProxmoxTaskLog, parseBackupVolid } from "@/lib/backup";
+import { backupsForGuestNewestFirst, guestNeedsStopForRestore, parseBackupVolid } from "@/lib/backup";
 import { isReservedRestoreTarget } from "@/lib/next-vmid";
-import { isFailedTaskExit } from "@/lib/backup-tasks";
 import { bytesToSize } from "@/lib/utils";
 import { useI18n } from "@/components/i18n/locale-provider";
 import { SELECT_CLASS, type BackupFile, type BackupOverview } from "@/components/backups/types";
+import { useBackupTask } from "@/components/backups/use-backup-task";
+import { useDialogSession } from "@/components/ui/use-dialog-session";
 
-type TaskPayload = {
-  status: { status?: string; exitstatus?: string };
-  log: Array<{ n: number; t: string }>;
-};
-
-export function RestoreDialog({
-  hostId,
-  overview: overviewProp,
-  file: fileProp,
-  pickFor,
-  open,
-  onOpenChange,
-  onDone,
-}: {
+type RestoreDialogProps = {
   hostId: string;
   overview?: BackupOverview;
   file?: BackupFile | null;
@@ -36,19 +24,47 @@ export function RestoreDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onDone: () => void;
-}) {
+};
+
+export function RestoreDialog(props: RestoreDialogProps) {
+  const { hostId, file, pickFor, open } = props;
+  const session = useDialogSession(
+    open,
+    [hostId, file?.volid ?? "", pickFor?.kind ?? "", pickFor?.vmid ?? ""].join("|"),
+  );
+  // The chosen target storage is kept from one restore to the next.
+  const [storageChoice, setStorageChoice] = useState("");
+  return (
+    <RestoreDialogSession
+      key={session}
+      {...props}
+      storageChoice={storageChoice}
+      onStorageChoice={setStorageChoice}
+    />
+  );
+}
+
+function RestoreDialogSession({
+  hostId,
+  overview: overviewProp,
+  file: initialFile,
+  pickFor: initialPickFor,
+  open,
+  onOpenChange,
+  onDone,
+  storageChoice,
+  onStorageChoice,
+}: RestoreDialogProps & { storageChoice: string; onStorageChoice: (storage: string) => void }) {
   const { t, locale } = useI18n();
-  const [vmid, setVmid] = useState("");
-  const [node, setNode] = useState("");
-  const [storage, setStorage] = useState("");
+  const [{ file: fileProp, pickFor }] = useState({ file: initialFile ?? null, pickFor: initialPickFor });
+  const [vmid, setVmid] = useState(String(pickFor?.vmid ?? fileProp?.vmid ?? ""));
+  const [nodeChoice, setNodeChoice] = useState<string | null>(null);
   const [force, setForce] = useState(false);
   const [startAfter, setStartAfter] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [upid, setUpid] = useState<string | null>(null);
-  const [finished, setFinished] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [pickedVolid, setPickedVolid] = useState<string | null>(null);
-  const settledRef = useRef(false);
+  const [task, setTask] = useState<{ upid: string; node: string } | null>(null);
+  const [pickedVolid, setPickedVolid] = useState<string | null>(fileProp?.volid ?? null);
+  const settledUpidRef = useRef<string | null>(null);
   const picking = Boolean(pickFor);
 
   const { data: fetchedOverview } = useQuery({
@@ -76,38 +92,13 @@ export function RestoreDialog({
     [fileProp, guestFiles, pickedVolid, picking],
   );
 
-  useEffect(() => {
-    if (!open) {
-      setPickedVolid(null);
-      return;
-    }
-    if (fileProp?.volid) {
-      setPickedVolid(fileProp.volid);
-      return;
-    }
-    setPickedVolid(null);
-  }, [open, fileProp?.volid, pickFor?.kind, pickFor?.vmid]);
+  // Preselect the newest backup once; a later refetch must not switch the selection.
+  if (open && picking && !pickedVolid && guestFiles.length) setPickedVolid(guestFiles[0].volid);
 
-  useEffect(() => {
-    if (!open || !picking || pickedVolid || !guestFiles.length) return;
-    setPickedVolid(guestFiles[0].volid);
-  }, [guestFiles, open, pickedVolid, picking]);
-
-  useEffect(() => {
-    if (!open) return;
-    setVmid(String(pickFor?.vmid ?? fileProp?.vmid ?? ""));
-    setForce(false);
-    setStartAfter(false);
-    setFinished(false);
-    setErrorMsg(null);
-  }, [open, pickFor?.vmid, fileProp?.vmid]);
-
-  useEffect(() => {
-    if (!open || busy || upid) return;
-    if (file?.node) setNode(file.node);
-    else setNode((current) => current || overview?.primaryNode || overview?.nodes[0] || "");
-    setStorage((current) => current || overview?.diskStorages[0] || "");
-  }, [busy, file?.node, open, overview?.diskStorages, overview?.nodes, overview?.primaryNode, upid]);
+  const node = nodeChoice ?? (file?.node || overview?.primaryNode || overview?.nodes[0] || "");
+  const storage = overview?.diskStorages.includes(storageChoice)
+    ? storageChoice
+    : (overview?.diskStorages[0] ?? "");
 
   const target = useMemo(() => {
     const id = Number(vmid);
@@ -120,57 +111,35 @@ export function RestoreDialog({
   const kindLabel = t(kind === "vm" ? "backup.kind.vm" : "backup.kind.lxc");
   const running = guestNeedsStopForRestore(target?.status);
   const shutdownRestore = force && running;
-  const tracking = Boolean(upid) && !finished && !errorMsg;
   const dateLocale = locale === "en" ? "en-GB" : "de-DE";
 
-  const { data: task } = useQuery({
-    queryKey: ["restore-task", hostId, node, upid],
-    enabled: Boolean(open && upid),
-    queryFn: () =>
-      api<TaskPayload>(
-        `/api/hosts/${hostId}/backups/task?node=${encodeURIComponent(node)}&upid=${encodeURIComponent(upid!)}`,
-      ),
-    refetchInterval: tracking ? 1200 : false,
+  const { logLines, finished, errorMsg } = useBackupTask({
+    hostId,
+    node: task?.node ?? "",
+    upid: task?.upid ?? null,
+    open,
+    failedFallback: t("backup.restoreFailed"),
   });
+  const showProgress = busy || Boolean(task);
 
-  const logLines = normalizeProxmoxTaskLog(task?.log).map((l) => l.t);
-  const showProgress = busy || Boolean(upid);
-
-  useEffect(() => {
-    if (!task?.status || finished || errorMsg || settledRef.current) return;
-    const st = task.status;
-    if (!st.status || st.status === "running") return;
-    settledRef.current = true;
-    if (isFailedTaskExit(st)) {
-      const message = st.exitstatus || t("backup.restoreFailed");
-      setErrorMsg(message);
-      setBusy(false);
-      toast.error(message);
+  const settle = useEffectEvent((upid: string) => {
+    if (settledUpidRef.current === upid) return;
+    settledUpidRef.current = upid;
+    if (errorMsg) {
+      toast.error(errorMsg);
       return;
     }
-    setFinished(true);
-    setBusy(false);
     toast.success(t("backup.restoreDone"));
     onDone();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [task]);
-
-  function resetAndClose() {
-    setBusy(false);
-    setUpid(null);
-    setFinished(false);
-    setErrorMsg(null);
-    settledRef.current = false;
-    onOpenChange(false);
-  }
+  });
+  useEffect(() => {
+    if (task && (finished || errorMsg)) settle(task.upid);
+  }, [task, finished, errorMsg]);
 
   async function submit() {
     if (!file || reservedTarget) return;
     setBusy(true);
-    setUpid(null);
-    setFinished(false);
-    setErrorMsg(null);
-    settledRef.current = false;
+    setTask(null);
     try {
       const started = await api<{ upid?: string; jobId?: string; phase?: string }>(`/api/hosts/${hostId}/backups`, {
         method: "POST",
@@ -196,10 +165,11 @@ export function RestoreDialog({
         }
       }
       if (!nextUpid) throw new Error(t("backup.restoreFailed"));
-      setUpid(nextUpid);
+      setTask({ upid: nextUpid, node });
     } catch (e) {
-      setBusy(false);
       toast.error(isNetworkFetchError(e) ? t("common.networkFailed") : e instanceof Error ? e.message : t("common.failed"));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -212,12 +182,6 @@ export function RestoreDialog({
       open={open}
       onOpenChange={(next) => {
         if (!next && locked) return;
-        if (!next) {
-          setBusy(false);
-          setUpid(null);
-          setFinished(false);
-          setErrorMsg(null);
-        }
         onOpenChange(next);
       }}
     >
@@ -230,7 +194,7 @@ export function RestoreDialog({
                 ? t("backup.restoreDone")
                 : errorMsg
                   ? t("backup.restoreFailed")
-                  : upid
+                  : task
                     ? t("backup.restoreWorking")
                     : t("backup.restoreShutdownWait")
               : shutdownRestore
@@ -245,13 +209,13 @@ export function RestoreDialog({
             <ProxmoxTaskProgress
               lines={logLines}
               running={!finished && !errorMsg}
-              fallbackDetail={upid ? t("backup.restoreWorking") : t("backup.restoreShutdownWait")}
+              fallbackDetail={task ? t("backup.restoreWorking") : t("backup.restoreShutdownWait")}
             />
             <div className="flex items-center justify-end gap-3">
               {locked ? (
                 <p className="text-sm text-muted-foreground">{t("guest.taskContinues")}</p>
               ) : (
-                <Button variant="outline" onClick={resetAndClose}>
+                <Button variant="outline" onClick={() => onOpenChange(false)}>
                   {t("common.close")}
                 </Button>
               )}
@@ -280,7 +244,10 @@ export function RestoreDialog({
                               className="mt-1"
                               name="restore-backup"
                               checked={pickedVolid === entry.volid}
-                              onChange={() => setPickedVolid(entry.volid)}
+                              onChange={() => {
+                                setPickedVolid(entry.volid);
+                                if (entry.node !== file?.node) setNodeChoice(null);
+                              }}
                             />
                             <span className="min-w-0">
                               <span className="block truncate font-mono text-xs">
@@ -312,7 +279,7 @@ export function RestoreDialog({
             </div>
             <label className="text-sm">
               {t("backup.node")}
-              <select className={SELECT_CLASS} value={node} onChange={(e) => setNode(e.target.value)}>
+              <select className={SELECT_CLASS} value={node} onChange={(e) => setNodeChoice(e.target.value)}>
                 {nodes.map((n) => (
                   <option key={n} value={n}>
                     {n}
@@ -322,7 +289,7 @@ export function RestoreDialog({
             </label>
             <label className="text-sm">
               {t("backup.targetStorage")}
-              <select className={SELECT_CLASS} value={storage} onChange={(e) => setStorage(e.target.value)}>
+              <select className={SELECT_CLASS} value={storage} onChange={(e) => onStorageChoice(e.target.value)}>
                 {diskStorages.map((s) => (
                   <option key={s} value={s}>
                     {s}

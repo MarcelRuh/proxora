@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -8,6 +8,7 @@ import { Input, Label } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { useI18n } from "@/components/i18n/locale-provider";
 import { SELECT_CLASS, type BackupJob, type BackupOverview } from "@/components/backups/types";
+import { useDialogSession } from "@/components/ui/use-dialog-session";
 import {
   BACKUP_DAYS,
   formatBackupSchedule,
@@ -54,33 +55,27 @@ function fromJob(job: BackupJob | null, overview: BackupOverview): Form {
   };
 }
 
-export function JobDialog({
-  hostId,
-  overview,
-  job,
-  open,
-  onOpenChange,
-  onDone,
-}: {
+type JobDialogProps = {
   hostId: string;
   overview: BackupOverview;
   job: BackupJob | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onDone: () => void;
-}) {
+};
+
+export function JobDialog(props: JobDialogProps) {
+  const session = useDialogSession(props.open, `${props.hostId}|${props.job?.id ?? "new"}`);
+  return <JobDialogSession key={session} {...props} />;
+}
+
+function JobDialogSession({ hostId, overview, job, open, onOpenChange, onDone }: JobDialogProps) {
   const { t } = useI18n();
   const [form, setForm] = useState<Form>(() => fromJob(job, overview));
   const [busy, setBusy] = useState(false);
   const parsed = useMemo(() => parseBackupSchedule(form.schedule), [form.schedule]);
   const ids = useMemo(() => selectedIds(form.vmid), [form.vmid]);
   const canSave = Boolean(form.storage && parsed.days.length && (form.all || ids.length));
-
-  useEffect(() => {
-    if (open) setForm(fromJob(job, overview));
-    // Reset only when the dialog opens or the job changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, job?.id]);
 
   function setDays(days: BackupDay[]) {
     setForm({ ...form, schedule: formatBackupSchedule(days, parsed.time) });

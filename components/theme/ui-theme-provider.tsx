@@ -1,7 +1,10 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, type ReactNode } from "react";
 import { DEFAULT_UI_THEME, parseUiTheme, UI_THEME_STORAGE_KEY, type UiTheme } from "@/lib/ui-theme";
+import { createStoredPreference } from "@/components/use-stored-preference";
+
+const { usePreference: useSavedTheme, set: setUiTheme } = createStoredPreference(UI_THEME_STORAGE_KEY, parseUiTheme);
 
 type UiThemeValue = {
   uiTheme: UiTheme;
@@ -15,21 +18,15 @@ function applyTheme(theme: UiTheme) {
 }
 
 export function UiThemeProvider({ children }: { children: ReactNode }) {
-  const [uiTheme, setUiThemeState] = useState<UiTheme>(DEFAULT_UI_THEME);
+  const saved = useSavedTheme();
+  const uiTheme = saved ?? DEFAULT_UI_THEME;
 
   useEffect(() => {
-    const saved = parseUiTheme(window.localStorage.getItem(UI_THEME_STORAGE_KEY));
-    setUiThemeState(saved);
-    applyTheme(saved);
-  }, []);
+    // Preserve the bootstrap theme until the client snapshot is available.
+    if (saved !== null) applyTheme(saved);
+  }, [saved]);
 
-  const setUiTheme = useCallback((next: UiTheme) => {
-    setUiThemeState(next);
-    window.localStorage.setItem(UI_THEME_STORAGE_KEY, next);
-    applyTheme(next);
-  }, []);
-
-  const value = useMemo(() => ({ uiTheme, setUiTheme }), [uiTheme, setUiTheme]);
+  const value = useMemo(() => ({ uiTheme, setUiTheme }), [uiTheme]);
   return <UiThemeContext.Provider value={value}>{children}</UiThemeContext.Provider>;
 }
 

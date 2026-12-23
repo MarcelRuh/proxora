@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -9,6 +9,7 @@ import { api } from "@/lib/api";
 import type { PublicHost } from "@/lib/types";
 import { useI18n } from "@/components/i18n/locale-provider";
 import { useCan } from "@/components/auth/session-user";
+import { useDialogSession } from "@/components/ui/use-dialog-session";
 
 export type HostFormState = {
   name: string;
@@ -45,33 +46,28 @@ export function formFromHost(host: PublicHost): HostFormState {
   };
 }
 
-export function HostEditorDialog({
-  mode,
-  host,
-  open,
-  onOpenChange,
-  onSaved,
-}: {
+type HostEditorDialogProps = {
   mode: "create" | "edit";
   host?: PublicHost | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSaved: () => void;
-}) {
+};
+
+export function HostEditorDialog(props: HostEditorDialogProps) {
+  const session = useDialogSession(props.open, props.host?.id ?? "new");
+  return <HostEditorSession key={session} {...props} />;
+}
+
+function HostEditorSession({ mode, host, open, onOpenChange, onSaved }: HostEditorDialogProps) {
   const { t } = useI18n();
   const canUpdate = useCan("hosts.update", host?.id);
   const canCreds = useCan("hosts.credentials", host?.id);
-  const [form, setForm] = useState<HostFormState>(emptyHostForm);
+  const [form, setForm] = useState<HostFormState>(() => (host ? formFromHost(host) : emptyHostForm));
   const [test, setTest] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const metaLocked = mode === "edit" && !canUpdate;
   const credsLocked = mode === "edit" && !canCreds;
-
-  useEffect(() => {
-    if (!open) return;
-    setForm(host ? formFromHost(host) : emptyHostForm);
-    setTest(null);
-  }, [open, host]);
 
   function setOpen(next: boolean) {
     onOpenChange(next);

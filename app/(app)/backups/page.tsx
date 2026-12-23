@@ -120,7 +120,10 @@ function HostBackups({
     staleTime: 20_000,
     placeholderData: (previous) => previous,
   });
-  const files = filesData?.files ?? overview?.files ?? [];
+  const files = useMemo(
+    () => filesData?.files ?? overview?.files ?? [],
+    [filesData?.files, overview?.files],
+  );
   const dateLocale = locale === "en" ? "en-GB" : "de-DE";
   const guestNames = useMemo(() => new Map((overview?.guests ?? []).map((g) => [g.vmid, g.name])), [overview?.guests]);
   const storageOptions = useMemo(

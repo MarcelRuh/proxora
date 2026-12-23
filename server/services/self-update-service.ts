@@ -81,7 +81,8 @@ function progressDir(): string | null {
   const signal = resolveUpdateSignalDir();
   if (isSignalDirReady(signal)) return signal;
   const mount = options().installDirMount;
-  return mount && existsSync(mount) ? mount : null;
+  // This is a runtime mount, not a directory to include in the Next.js bundle.
+  return mount && existsSync(/* turbopackIgnore: true */ mount) ? mount : null;
 }
 
 function sidecarState(): SelfUpdateSidecar {
@@ -254,7 +255,8 @@ function clearStaleProgress() {
   for (const dir of dirs) {
     if (!dir) continue;
     try {
-      unlinkSync(path.join(dir, PROGRESS_FILE));
+      // The updater creates this file after deployment in a shared volume.
+      unlinkSync(path.join(/* turbopackIgnore: true */ dir, PROGRESS_FILE));
     } catch {
       /* missing */
     }

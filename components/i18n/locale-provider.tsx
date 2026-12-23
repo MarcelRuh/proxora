@@ -1,9 +1,13 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from "react";
 import { interpolate, messages, type Locale, type MessageKey } from "@/lib/i18n/messages";
+import { createStoredPreference } from "@/components/use-stored-preference";
 
-const STORAGE_KEY = "proxora-locale";
+const { usePreference: useSavedLocale, set: setLocale } = createStoredPreference<Locale>(
+  "proxora-locale",
+  (raw) => raw === "en" ? "en" : "de",
+);
 
 type I18nValue = {
   locale: Locale;
@@ -14,21 +18,11 @@ type I18nValue = {
 const I18nContext = createContext<I18nValue | null>(null);
 
 export function LocaleProvider({ children }: { children: ReactNode }) {
-  const [locale, setLocaleState] = useState<Locale>("de");
-
-  useEffect(() => {
-    const saved = window.localStorage.getItem(STORAGE_KEY);
-    if (saved === "de" || saved === "en") setLocaleState(saved);
-  }, []);
+  const locale = useSavedLocale() ?? "de";
 
   useEffect(() => {
     document.documentElement.lang = locale;
   }, [locale]);
-
-  const setLocale = useCallback((next: Locale) => {
-    setLocaleState(next);
-    window.localStorage.setItem(STORAGE_KEY, next);
-  }, []);
 
   const t = useCallback(
     (key: MessageKey, vars?: Record<string, string | number>) => {
@@ -38,7 +32,7 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
     [locale],
   );
 
-  const value = useMemo(() => ({ locale, setLocale, t }), [locale, setLocale, t]);
+  const value = useMemo(() => ({ locale, setLocale, t }), [locale, t]);
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }
 

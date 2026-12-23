@@ -1,13 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import { isFailedTaskExit } from "@/lib/backup-tasks";
 import { normalizeProxmoxTaskLog } from "@/lib/backup";
+import { isTaskSettled, taskOutcome, type TaskStatus } from "@/components/tasks/task-outcome";
 
 export type BackupTaskPayload = {
-  status: { status?: string; exitstatus?: string };
+  status: TaskStatus;
   log: Array<{ n: number; t: string }>;
 };
 
@@ -24,16 +23,7 @@ export function useBackupTask({
   open: boolean;
   failedFallback: string;
 }) {
-  const [settled, setSettled] = useState<{
-    upid: string | null;
-    finished: boolean;
-    error: string | null;
-  }>({ upid: null, finished: false, error: null });
-
-  const finished = Boolean(upid) && settled.upid === upid && settled.finished;
-  const errorMsg = upid && settled.upid === upid ? settled.error : null;
-  const tracking = Boolean(upid) && !finished && !errorMsg;
-
+  // No placeholder data here: a previous task's end state must never count for a new upid.
   const { data: task } = useQuery({
     queryKey: ["backup-task", hostId, node, upid],
     enabled: Boolean(open && upid),
@@ -41,28 +31,17 @@ export function useBackupTask({
       api<BackupTaskPayload>(
         `/api/hosts/${hostId}/backups/task?node=${encodeURIComponent(node)}&upid=${encodeURIComponent(upid!)}`,
       ),
-    refetchInterval: tracking ? 1200 : false,
+    refetchInterval: (query) => (isTaskSettled(query.state.data?.status) ? false : 1200),
     retry: 3,
     retryDelay: 400,
-    placeholderData: (previous) => previous,
   });
 
-  useEffect(() => {
-    if (!upid || !task?.status) return;
-    if (settled.upid === upid && (settled.finished || settled.error)) return;
-    const st = task.status;
-    if (!st.status || st.status === "running") return;
-    if (isFailedTaskExit(st)) {
-      setSettled({ upid, finished: false, error: st.exitstatus || failedFallback });
-      return;
-    }
-    setSettled({ upid, finished: true, error: null });
-  }, [task, upid, failedFallback, settled]);
+  const { finished, errorMsg } = taskOutcome(upid ? task?.status : undefined, failedFallback);
 
   return {
     logLines: normalizeProxmoxTaskLog(task?.log).map((l) => l.t),
     finished,
     errorMsg,
-    tracking,
+    tracking: Boolean(upid) && !finished && !errorMsg,
   };
 }
