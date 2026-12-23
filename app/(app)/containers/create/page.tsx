@@ -68,7 +68,7 @@ export default function CreateLxcPage() {
   const form = !draft.hostId && creatable.length === 1 && creatable[0]
     ? { ...draft, hostId: creatable[0].id }
     : draft;
-  const { data: options } = useCreateOptions(form.hostId, form.ipMode, form.node, form.network);
+  const { data: options, noSuggestion } = useCreateOptions(form.hostId, form.ipMode, form.node, form.network);
 
   const [appliedOptions, setAppliedOptions] = useState<typeof options>();
 
@@ -261,6 +261,7 @@ export default function CreateLxcPage() {
           <NewVmidField
             label={t("create.id")}
             value={form.vmid ? String(form.vmid) : ""}
+            noSuggestion={noSuggestion}
             onChange={(v) => setForm({ ...form, vmid: Number(v) || 0 })}
           />
           <Field label={t("create.hostname")} value={form.hostname} onChange={(hostname) => setForm({ ...form, hostname })} />

@@ -90,7 +90,7 @@ export default function CreateVmPage() {
     ? { ...draft, hostId: creatable[0].id }
     : draft;
   const virtioDoneRef = useRef(false);
-  const { data: options } = useCreateOptions(form.hostId, "dhcp", form.node);
+  const { data: options, noSuggestion } = useCreateOptions(form.hostId, "dhcp", form.node);
   const windowsSelected = Boolean(form.iso && isWindowsIso(form.iso));
   const { data: virtioRec } = useQuery({
     queryKey: ["virtio-recommended", form.hostId],
@@ -372,6 +372,7 @@ export default function CreateVmPage() {
           <NewVmidField
             label={t("create.id")}
             value={form.vmid ? String(form.vmid) : ""}
+            noSuggestion={noSuggestion}
             onChange={(v) => setForm({ ...form, vmid: Number(v) || 0 })}
           />
           <Field label={t("create.name")} value={form.name} onChange={(name) => setForm({ ...form, name })} />

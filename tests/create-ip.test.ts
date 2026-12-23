@@ -24,9 +24,33 @@ describe("guest IP from VMID", () => {
   });
 
   it("skips gateway and host IPs even with no guests", () => {
-    const net = { id: "10.0.0.0", prefix: 24, gateway: "10.0.0.101" };
-    expect(nextStaticVmid([], ["10.0.0.100"], net.id, [net])).toBe(102);
-    expect(nextStaticVmid([252], ["10.0.0.253"], net.id, [net])).toBe(256);
+    const net = { id: "10.0.0.0", prefix: 24, gateway: "10.0.0.253" };
+    expect(nextStaticVmid([], [], net.id, [net])).toBe(252);
+    expect(nextStaticVmid([], ["10.0.0.252"], net.id, [net])).toBe(251);
+    expect(nextStaticVmid([251], ["10.0.0.252"], net.id, [net])).toBe(250);
+  });
+
+  it("only blocks IPs and the gateway of the selected network", () => {
+    const a = { id: "10.0.0.0", prefix: 24, gateway: "10.0.0.253" };
+    const b = { id: "10.0.1.0", prefix: 24, gateway: "10.0.1.1" };
+    expect(nextStaticVmid([], ["10.0.1.252"], a.id, [a, b])).toBe(252);
+    expect(nextStaticVmid([], ["10.0.1.252"], b.id, [a, b])).toBe(253);
+    expect(nextStaticVmid([], ["10.0.0.252", "10.0.1.253"], b.id, [a, b])).toBe(252);
+  });
+
+  it("is not affected by high guest IDs or reserved IPs", () => {
+    const net = { id: "10.0.0.0", prefix: 24, gateway: "10.0.0.254" };
+    expect(nextStaticVmid([254, 255, 256, 1254], ["10.0.0.255"], net.id, [net])).toBe(253);
+  });
+
+  it("offers 100 last and returns null once IDs and IPs use up the range", () => {
+    const net = { id: "10.0.0.0", prefix: 24, gateway: "10.0.0.1" };
+    const vmids = Array.from({ length: 53 }, (_, i) => 201 + i); // 201-253
+    const ips = Array.from({ length: 100 }, (_, i) => `10.0.0.${101 + i}`); // .101-.200
+    expect(nextStaticVmid(vmids, ips, net.id, [net])).toBe(100);
+    expect(nextStaticVmid([...vmids, 100], ips, net.id, [net])).toBeNull();
+    expect(nextStaticVmid(vmids, [...ips, "10.0.0.100"], net.id, [net])).toBeNull();
+    expect(nextStaticVmid(vmids, ips, net.id, [{ ...net, gateway: "10.0.0.100" }])).toBeNull();
   });
 
   it("does not derive an IP from reserved IDs or IDs outside the octet range", () => {

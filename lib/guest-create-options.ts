@@ -1,4 +1,5 @@
 import { nextStaticVmid, type GuestIpNetwork } from "@/lib/create-ip";
+import { isAutoVmid } from "@/lib/next-vmid";
 import type { StorageOverviewItem } from "@/lib/storage-overview";
 
 export type CreateOptions = {
@@ -43,7 +44,7 @@ export function mergeCreateOptions(
   if (!shell) return undefined;
   const nextid = networkId && identity?.usedVmids && identity.usedIps
     ? nextStaticVmid(identity.usedVmids, identity.usedIps, networkId, shell.networks)
-    : identity?.nextid ?? shell.nextid;
+    : identity ? identity.nextid : shell.nextid;
   return {
     ...shell,
     isos: media?.isos ?? shell.isos,
@@ -56,7 +57,6 @@ export function mergeCreateOptions(
 
 /** Keep a user-edited VMID; follow server suggestions while the field is still auto-filled. */
 export function nextAutoVmid(current: number, suggested: number, lastAuto: number): number {
-  if (suggested <= 0) return current;
-  if (current <= 0 || current === lastAuto) return suggested;
-  return current;
+  if (current > 0 && current !== lastAuto) return current;
+  return isAutoVmid(suggested) ? suggested : 0;
 }

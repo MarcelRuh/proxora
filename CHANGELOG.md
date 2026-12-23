@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- VM, container and clone forms suggest the first available VMID from 253 down to 100. Static IP suggestions also skip occupied addresses and the gateway on the chosen network. Reopening a form refreshes the suggestion. If no match remains, the field stays empty for manual entry.
+
 ## [2.7.8] – 2026-12-23
 
 ### Changed

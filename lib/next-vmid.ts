@@ -1,4 +1,5 @@
 export const MIN_VMID = 100;
+export const MAX_AUTO_VMID = 253;
 
 /** Reserved for new guests only. Existing guests keep their IDs. */
 export function isReservedVmid(id: number): boolean {
@@ -30,21 +31,18 @@ export function mergeUsedGuestSets(
   return { vmids: [...vmids], ips: [...ips] };
 }
 
-/**
- * Next free VMID above the highest used ID (all hosts in scope), like "max + 1".
- * `skip` blocks IDs that are free as VMID but unusable otherwise (e.g. implied IP taken).
- * Starts at `min` when nothing is used yet.
- */
-export function nextVmidAboveHighest(
+export function isAutoVmid(id: number): boolean {
+  return isValidNewVmid(id) && id <= MAX_AUTO_VMID;
+}
+
+/** Start at the same upper bound even when larger IDs already exist. Never wrap on exhaustion. */
+export function nextDescendingVmid(
   used: Iterable<number>,
-  min = MIN_VMID,
   skip?: (id: number) => boolean,
-): number {
-  let id = min;
-  for (const value of used) {
-    const current = Number(value);
-    if (Number.isSafeInteger(current) && current >= id) id = current + 1;
+): number | null {
+  const taken = new Set(used);
+  for (let id = MAX_AUTO_VMID; id >= MIN_VMID; id -= 1) {
+    if (!taken.has(id) && !isReservedVmid(id) && !skip?.(id)) return id;
   }
-  while (isReservedVmid(id) || skip?.(id)) id += 1;
-  return id;
+  return null;
 }

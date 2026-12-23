@@ -61,17 +61,48 @@ describe("create options merge", () => {
   });
 
   it("updates the suggestion from the selected network without another lookup", () => {
-    const identity = { usedIps: ["192.168.178.253"], usedVmids: [252], nextid: 256 };
-    expect(mergeCreateOptions(shell, undefined, identity, "192.168.178.0")?.nextid).toBe(256);
+    const identity = { usedIps: ["192.168.178.253"], usedVmids: [252], nextid: 251 };
+    expect(mergeCreateOptions(shell, undefined, identity, "192.168.178.0")?.nextid).toBe(251);
     expect(mergeCreateOptions(shell, undefined, identity, "192.168.1.0")?.nextid).toBe(253);
     expect(mergeCreateOptions(shell, undefined, undefined, "192.168.1.0")?.nextid).toBe(101);
-    expect(nextAutoVmid(250, 256, 253)).toBe(250);
+    expect(nextAutoVmid(250, 251, 253)).toBe(250);
+  });
+
+  it("keeps an explicit null from identity instead of the shell suggestion", () => {
+    const exhausted = { usedIps: undefined, usedVmids: undefined, nextid: null };
+    expect(mergeCreateOptions(shell, undefined, exhausted)?.nextid).toBeNull();
+    expect(mergeCreateOptions(shell, undefined, exhausted, "192.168.1.0")?.nextid).toBeNull();
+    expect(mergeCreateOptions(shell, undefined, undefined)?.nextid).toBe(101);
+  });
+
+  it("reports an exhausted network without blocking the others", () => {
+    const usedIps = Array.from({ length: 154 }, (_, i) => `192.168.178.${100 + i}`); // .100-.253
+    const identity = { usedIps, usedVmids: [], nextid: null };
+    expect(mergeCreateOptions(shell, undefined, identity, "192.168.178.0")?.nextid).toBeNull();
+    expect(mergeCreateOptions(shell, undefined, identity, "192.168.1.0")?.nextid).toBe(253);
   });
 
   it("keeps the auto VMID in sync, but not a manual edit", () => {
-    expect(nextAutoVmid(0, 101, 0)).toBe(101);
-    expect(nextAutoVmid(101, 102, 101)).toBe(102);
-    expect(nextAutoVmid(200, 102, 101)).toBe(200);
+    expect(nextAutoVmid(0, 253, 0)).toBe(253);
+    expect(nextAutoVmid(253, 252, 253)).toBe(252);
+    expect(nextAutoVmid(200, 252, 253)).toBe(200);
+    expect(nextAutoVmid(256, 252, 253)).toBe(256);
+  });
+
+  it("rejects out-of-range suggestions from an older server without limiting manual input", () => {
+    for (const id of [99, 254, 255, 256, 1254]) {
+      expect(nextAutoVmid(0, id, 0)).toBe(0);
+      expect(nextAutoVmid(253, id, 253)).toBe(0);
+    }
+    expect(nextAutoVmid(256, 253, 0)).toBe(256);
+  });
+
+  it("clears a stale auto VMID when nothing is left, but keeps a manual edit", () => {
+    expect(nextAutoVmid(253, 0, 253)).toBe(0);
+    expect(nextAutoVmid(0, 0, 0)).toBe(0);
+    expect(nextAutoVmid(200, 0, 253)).toBe(200);
+    expect(nextAutoVmid(256, 0, 0)).toBe(256);
+    expect(nextAutoVmid(0, 120, 0)).toBe(120);
   });
 
   it("puts node and media on the options path", () => {

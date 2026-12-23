@@ -14,7 +14,7 @@ export function useCreateOptions(hostId: string, ipMode: LxcIpMode, node = "", n
     queryKey: ["options", hostId, nodeParam],
     enabled: Boolean(hostId),
     queryFn: () => api<CreateOptions>(createOptionsPath(hostId, { node: nodeParam || undefined })),
-    staleTime: 15_000,
+    staleTime: 0,
     placeholderData: (previous, previousQuery) => sameHostPlaceholder(hostId, previous, previousQuery),
   });
   const media = useQuery({
@@ -29,19 +29,23 @@ export function useCreateOptions(hostId: string, ipMode: LxcIpMode, node = "", n
     enabled: Boolean(hostId) && ipMode === "static",
     queryFn: () =>
       api<Pick<CreateOptions, "usedIps" | "usedVmids" | "nextid">>(createOptionsPath(hostId, { ips: true })),
-    staleTime: 30_000,
+    staleTime: 0,
   });
 
+  // A previous visit may have just assigned the cached ID. Wait for this form's first check.
+  const identity = ipMode === "static" ? ips : options;
+  const waitingForIdentity = !identity.data || identity.isError || (identity.isFetching && !identity.isFetchedAfterMount);
   const data = useMemo(
     () =>
       mergeCreateOptions(
         options.data,
         media.data,
-        ipMode === "static" ? ips.data : undefined,
+        waitingForIdentity ? { nextid: null } : ipMode === "static" ? ips.data : undefined,
         networkId,
       ),
-    [options.data, media.data, ips.data, ipMode, networkId],
+    [options.data, media.data, ips.data, ipMode, networkId, waitingForIdentity],
   );
 
-  return { data, isLoading: options.isLoading, error: options.error };
+  const noSuggestion = !waitingForIdentity && data?.nextid === null;
+  return { data, noSuggestion, isLoading: options.isLoading, error: options.error };
 }

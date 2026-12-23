@@ -1,4 +1,4 @@
-import { isReservedVmid, nextVmidAboveHighest } from "@/lib/next-vmid";
+import { isReservedVmid, nextDescendingVmid } from "@/lib/next-vmid";
 
 export type GuestIpNetwork = {
   id: string;
@@ -100,13 +100,13 @@ export function nextStaticVmid(
   usedIps: string[],
   networkId: string,
   networks?: GuestIpNetwork[],
-): number {
+): number | null {
   const net = guestIpNetwork(networkId, networks);
   const taken = new Set(usedIps);
   taken.add(net.gateway);
-  return nextVmidAboveHighest(usedVmids, undefined, (id) => {
+  return nextDescendingVmid(usedVmids, (id) => {
     const ip = guestIpFromVmid(net.id, id, [net]);
-    return ip !== null && taken.has(ip);
+    return ip === null || taken.has(ip);
   });
 }
 

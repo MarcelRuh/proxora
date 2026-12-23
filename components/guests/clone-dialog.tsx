@@ -9,7 +9,7 @@ import { Input, Label } from "@/components/ui/input";
 import { ProxmoxTaskProgress } from "@/components/backups/task-progress";
 import { api } from "@/lib/api";
 import { NewVmidField } from "@/components/guests/new-vmid-field";
-import { isValidNewVmid, nextVmidAboveHighest } from "@/lib/next-vmid";
+import { isAutoVmid, isValidNewVmid } from "@/lib/next-vmid";
 import { isUpid } from "@/lib/guest-task";
 import { useI18n } from "@/components/i18n/locale-provider";
 import { useProxmoxTask } from "@/components/tasks/use-proxmox-task";
@@ -42,15 +42,16 @@ export function CloneDialog({
   const [cloneName, setCloneName] = useState(`${name}-clone`);
   const [upid, setUpid] = useState<string | null>(null);
   const toastedRef = useRef(false);
-  const { data } = useQuery({
+  const { data, isFetching, isError } = useQuery({
     queryKey: ["nextid", hostId],
     queryFn: () => api<{ nextid: number | null }>(`/api/hosts/${hostId}/nextid`),
     enabled: open,
-    staleTime: 30_000,
+    staleTime: 0,
   });
 
   const suggested = Number(data?.nextid);
-  const newid = manualId ?? String(isValidNewVmid(suggested) ? suggested : nextVmidAboveHighest([vmid]));
+  const ready = !isFetching && !isError;
+  const newid = manualId ?? (ready && isAutoVmid(suggested) && suggested !== vmid ? String(suggested) : "");
 
   function openDialog() {
     setManualId(null);
@@ -166,7 +167,12 @@ export function CloneDialog({
             </div>
           ) : (
             <div className="grid gap-3">
-              <NewVmidField label={t("guest.cloneId")} value={newid} onChange={setManualId} />
+              <NewVmidField
+                label={t("guest.cloneId")}
+                value={newid}
+                noSuggestion={ready && data?.nextid === null}
+                onChange={setManualId}
+              />
               <div className="space-y-1">
                 <Label>{t("guest.cloneName")}</Label>
                 <Input value={cloneName} onChange={(e) => setCloneName(e.target.value)} />
