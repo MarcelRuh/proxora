@@ -10,6 +10,7 @@ import {
   shouldSyncGuestIp,
   type GuestIpNetwork,
 } from "@/lib/create-ip";
+import { isValidNewVmid } from "@/lib/next-vmid";
 import type { LxcIpMode } from "@/lib/lxc-net";
 import { Input, Label } from "@/components/ui/input";
 import { useI18n } from "@/components/i18n/locale-provider";
@@ -53,8 +54,9 @@ export function CreateIpFields({
   const { t } = useI18n();
   const list = networks.length ? networks : GUEST_IP_NETWORKS;
   const host = ipv4Host(value.cidr);
-  const collision = value.ipMode === "static" && Boolean(host && usedIps.includes(host));
-  const highId = vmid >= 256;
+  const collision = value.ipMode === "static" && ipCollision(value.cidr, usedIps, value.gateway);
+  const gatewayConflict = host === value.gateway.trim();
+  const needsAddress = !value.cidr.trim() && isValidNewVmid(vmid) && !guestCidrFromVmid(value.network, vmid, list);
   const addressId = useId();
   const gatewayId = useId();
   const prevVmid = useRef<number | null>(null);
@@ -106,9 +108,22 @@ export function CreateIpFields({
           </label>
           <div className="space-y-1">
             <Label htmlFor={addressId}>{t("create.address")}</Label>
-            <Input id={addressId} aria-invalid={collision} value={value.cidr} onChange={(e) => onChange({ ...value, cidr: e.target.value })} />
-            {highId ? <p className="text-xs text-warning">{t("create.vmidHigh")}</p> : null}
-            {collision ? <p className="text-xs text-destructive">{t("create.ipTaken", { ip: host ?? "" })}</p> : null}
+            <Input
+              id={addressId}
+              aria-invalid={collision}
+              aria-describedby={collision || needsAddress ? `${addressId}-message` : undefined}
+              value={value.cidr}
+              onChange={(e) => onChange({ ...value, cidr: e.target.value })}
+            />
+            {collision ? (
+              <p id={`${addressId}-message`} role="alert" className="text-xs text-danger">
+                {gatewayConflict ? t("create.gatewayConflict") : t("create.ipTaken", { ip: host ?? "" })}
+              </p>
+            ) : needsAddress ? (
+              <p id={`${addressId}-message`} role="status" className="text-xs text-warning">
+                {t(vmid >= 256 ? "create.vmidHigh" : "create.vmidNoAddress")}
+              </p>
+            ) : null}
           </div>
           <div className="space-y-1">
             <Label htmlFor={gatewayId}>{t("create.gateway")}</Label>
@@ -121,7 +136,7 @@ export function CreateIpFields({
   );
 }
 
-export function ipCollision(cidr: string, usedIps: string[]): boolean {
+export function ipCollision(cidr: string, usedIps: string[], gateway: string): boolean {
   const host = ipv4Host(cidr);
-  return Boolean(host && usedIps.includes(host));
+  return Boolean(host && (usedIps.includes(host) || host === gateway.trim()));
 }

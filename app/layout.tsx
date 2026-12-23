@@ -1,9 +1,11 @@
 import type { Metadata, Viewport } from "next";
 import { Providers } from "@/components/providers";
+import { normalizeServerOrigin } from "@/lib/desktop-clients";
 import { UI_THEME_BOOTSTRAP } from "@/lib/ui-theme";
 import "./globals.css";
 
 export const metadata: Metadata = {
+  metadataBase: new URL(normalizeServerOrigin(process.env.APP_URL) ?? "http://localhost:3000"),
   title: "Proxora",
   description: "Zentrale Verwaltung unabhängiger Proxmox-VE-Hosts.",
   appleWebApp: {

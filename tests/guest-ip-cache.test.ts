@@ -57,6 +57,31 @@ describe("guest IP cache", () => {
     expect(interfaces).toHaveBeenCalledTimes(1);
   });
 
+  it("combines static and DHCP addresses on different interfaces without duplicates", async () => {
+    const client = {
+      http: { baseUrl: "https://pve.test" },
+      lxc: {
+        config: async () => ({ net0: "name=eth0,ip=10.0.0.100/24", net1: "name=eth1,ip=dhcp" }),
+        interfaces: async () => [
+          { name: "eth0", inet: "10.0.0.100/24" },
+          { name: "eth1", inet: "10.0.1.253/24" },
+        ],
+      },
+    } as unknown as ProxmoxClient;
+    const [row] = await rememberGuestIps(client, "lxc", [guest({ vmid: 100 })]);
+    expect(row?.ips).toEqual(["10.0.0.100", "10.0.1.253"]);
+  });
+
+  it.each([0, "0", "enabled=0,fstrim_cloned_disks=1"])("skips a disabled agent (%s)", async (agent) => {
+    const agentNetworkInterfaces = vi.fn(async () => []);
+    const client = {
+      http: { baseUrl: "https://pve.test" },
+      vms: { config: async () => ({ agent }), agentNetworkInterfaces },
+    } as unknown as ProxmoxClient;
+    await rememberGuestIps(client, "vm", [guest({ vmid: 101 })]);
+    expect(agentNetworkInterfaces).not.toHaveBeenCalled();
+  });
+
   it("retries empty IP results after the empty TTL", async () => {
     vi.useFakeTimers();
     try {

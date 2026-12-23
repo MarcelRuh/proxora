@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { createOptionsPath, mergeCreateOptions, sameHostPlaceholder, type CreateOptions } from "@/lib/guest-create-options";
+import type { CreateLoadError } from "@/components/guests/create-options-error";
 import type { LxcIpMode } from "@/lib/lxc-net";
 
 export type { CreateOptions };
@@ -18,11 +19,11 @@ export function useCreateOptions(hostId: string, ipMode: LxcIpMode, node = "", n
     placeholderData: (previous, previousQuery) => sameHostPlaceholder(hostId, previous, previousQuery),
   });
   const media = useQuery({
-    queryKey: ["options-media", hostId, nodeParam],
+    // Both volume collectors scan the entire host, regardless of the selected node.
+    queryKey: ["options-media", hostId],
     enabled: Boolean(hostId),
-    queryFn: () => api<CreateOptions>(createOptionsPath(hostId, { node: nodeParam || undefined, media: true })),
+    queryFn: () => api<Pick<CreateOptions, "isos" | "templates">>(createOptionsPath(hostId, { media: "only" })),
     staleTime: 20_000,
-    placeholderData: (previous, previousQuery) => sameHostPlaceholder(hostId, previous, previousQuery),
   });
   const ips = useQuery({
     queryKey: ["options-ips", hostId],
@@ -47,5 +48,16 @@ export function useCreateOptions(hostId: string, ipMode: LxcIpMode, node = "", n
   );
 
   const noSuggestion = !waitingForIdentity && data?.nextid === null;
-  return { data, noSuggestion, isLoading: options.isLoading, error: options.error };
+  const ipError = ipMode === "static" && ips.isError;
+  const error: CreateLoadError | null = options.isError || ipError || media.isError
+    ? {
+        message: options.isError ? "create.optionsFailed" : ipError ? "create.ipsFailed" : "create.mediaFailed",
+        retry: () => {
+          if (options.isError) void options.refetch();
+          if (ipError) void ips.refetch();
+          if (media.isError) void media.refetch();
+        },
+      }
+    : null;
+  return { data, noSuggestion, error, identityUnavailable: options.isError || waitingForIdentity };
 }

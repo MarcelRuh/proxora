@@ -1,13 +1,11 @@
 import { mapPool } from "@/lib/async-pool";
-import { parseGuestConfigIps } from "@/lib/create-ip";
-import { peekGuestIpCache, rememberGuestIpCache } from "@/server/services/guest-ip-cache";
+import { ipsFromGuest, peekGuestIpCache } from "@/server/services/guest-ip-cache";
 import { hostsInGuestIdentityScope, identityConflict } from "@/lib/guest-identity";
 import { prisma } from "@/lib/db";
-import { ConflictError, ValidationError } from "@/lib/errors";
+import { AppError, ConflictError, ValidationError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
 import { isReservedVmid, mergeUsedGuestSets, MIN_VMID } from "@/lib/next-vmid";
 import type { ProxmoxClient } from "@/server/proxmox/client";
-import type { GuestListItem } from "@/server/proxmox/types";
 import { clientForHost } from "@/server/services/host-service";
 import { loadHostInventory } from "@/server/services/inventory-cache";
 import { HostOrigin, type Host } from "@prisma/client";
@@ -16,12 +14,10 @@ import { HostOrigin, type Host } from "@prisma/client";
 export const GUEST_IP_CONFIG_CONCURRENCY = 2;
 export const GUEST_IP_CONFIG_LIMIT = 60;
 export const GUEST_IP_HOST_CONCURRENCY = 2;
+const GUEST_IP_BUDGET_MS = 8_000;
 
 async function listedGuests(client: ProxmoxClient, hostId: string) {
-  const guests = await loadHostInventory(client, hostId).catch(() => ({
-    vms: [] as GuestListItem[],
-    containers: [] as GuestListItem[],
-  }));
+  const guests = await loadHostInventory(client, hostId);
   return [
     ...guests.vms.map((g) => ({ kind: "vm" as const, ...g })),
     ...guests.containers.map((g) => ({ kind: "lxc" as const, ...g })),
@@ -37,6 +33,7 @@ export async function collectUsedVmids(client: ProxmoxClient, hostId: string): P
 export async function collectUsedGuestIps(
   client: ProxmoxClient,
   hostId: string,
+  requireComplete = true,
 ): Promise<{ vmids: number[]; ips: string[] }> {
   const listed = await listedGuests(client, hostId);
   const vmids = listed.map((g) => g.vmid).filter((id) => Number.isInteger(id) && id > 0);
@@ -54,25 +51,40 @@ export async function collectUsedGuestIps(
     }
   }
 
+  if (!missing.length) return { vmids, ips: [...ips] };
+
+  // A retry can reuse the completed lookups, including late replies. Never
+  // schedule another guest after this request's time budget has expired.
   const toFetch = missing.slice(0, GUEST_IP_CONFIG_LIMIT);
-  await mapPool(toFetch, GUEST_IP_CONFIG_CONCURRENCY, async (g) => {
-    if (!g.node || !g.vmid) return;
-    const cfg =
-      g.kind === "vm"
-        ? await client.vms.config(g.node, g.vmid).catch(() => null)
-        : await client.lxc.config(g.node, g.vmid).catch(() => null);
-    if (!cfg) return;
-    const found = parseGuestConfigIps(cfg);
-    rememberGuestIpCache(client, g.kind, g.node, g.vmid, found);
+  let checked = 0;
+  let expired = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<void>((resolve) => {
+    timer = setTimeout(() => { expired = true; resolve(); }, GUEST_IP_BUDGET_MS);
+  });
+  const work = mapPool(toFetch, GUEST_IP_CONFIG_CONCURRENCY, async (g) => {
+    if (expired) return;
+    const found = await ipsFromGuest(client, g.kind, g);
+    if (expired || found === null) return;
+    checked++;
     for (const ip of found) ips.add(ip);
   });
+  try {
+    await Promise.race([work, deadline]);
+  } finally {
+    expired = true;
+    clearTimeout(timer);
+  }
+  if (requireComplete && checked < missing.length) {
+    throw new AppError(503, "Gastkonfigurationen noch nicht vollständig geprüft. Bitte erneut versuchen.", "IP_CHECK_INCOMPLETE");
+  }
   return { vmids, ips: [...ips] };
 }
 
 async function forEachHostInScope<T>(
   target: Host,
   fn: (client: ProxmoxClient, hostId: string, host: Host) => Promise<T>,
-  empty: T,
+  onUnavailable: (host: Host) => T,
 ): Promise<T[]> {
   const all = await prisma.host.findMany({ orderBy: { name: "asc" } });
   const scopedIds = new Set(
@@ -82,6 +94,8 @@ async function forEachHostInScope<T>(
     ).map((h) => h.id),
   );
   const hosts = all.filter((h) => scopedIds.has(h.id));
+  const unavailable = () => new AppError(503, "Gastbelegung des Zielhosts konnte nicht geprüft werden.", "INVENTORY_UNAVAILABLE");
+  if (!hosts.some((h) => h.id === target.id)) throw unavailable();
   return mapPool(hosts, GUEST_IP_HOST_CONCURRENCY, async (host) => {
     try {
       const client = await clientForHost(host);
@@ -89,15 +103,19 @@ async function forEachHostInScope<T>(
     } catch (error) {
       logger.warn(
         { host: host.name, err: error instanceof Error ? error.message : String(error) },
-        "Skipping host while collecting used guest IDs",
+        "Host unavailable while collecting used guest IDs",
       );
-      return empty;
+      if (host.id === target.id) {
+        if (error instanceof AppError && error.code === "IP_CHECK_INCOMPLETE") throw error;
+        throw unavailable();
+      }
+      return onUnavailable(host);
     }
   });
 }
 
 export async function collectUsedVmidsForHost(target: Host): Promise<number[]> {
-  const parts = await forEachHostInScope(target, (client, hostId) => collectUsedVmids(client, hostId), [] as number[]);
+  const parts = await forEachHostInScope(target, (client, hostId) => collectUsedVmids(client, hostId), () => [] as number[]);
   return mergeUsedGuestSets(parts.map((vmids) => ({ vmids }))).vmids;
 }
 
@@ -116,11 +134,15 @@ export async function collectUsedGuestIpsForHost(target: Host): Promise<{ vmids:
   const parts = await forEachHostInScope(
     target,
     async (client, hostId, host) => {
-      const used = await collectUsedGuestIps(client, hostId);
+      const used = await collectUsedGuestIps(client, hostId, hostId === target.id);
       const hostIp = hostIpFromUrl(host.url);
       return hostIp ? { vmids: used.vmids, ips: [...used.ips, hostIp] } : used;
     },
-    { vmids: [] as number[], ips: [] as string[] },
+    (host) => {
+      // The API address is known even if the Proxmox client could not be created.
+      const hostIp = hostIpFromUrl(host.url);
+      return { vmids: [], ips: hostIp ? [hostIp] : [] };
+    },
   );
   return mergeUsedGuestSets(parts);
 }

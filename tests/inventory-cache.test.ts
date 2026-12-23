@@ -56,6 +56,26 @@ describe("loadHostInventory", () => {
     expect(b.nodes).toHaveLength(1);
   });
 
+  it.each(["old first", "new first"])("ignores superseded results (%s)", async (order) => {
+    const calls: Array<(value: ClusterInventory) => void> = [];
+    const client = fakeClient(() => new Promise<ClusterInventory>((resolve) => calls.push(resolve)));
+    const stale = loadHostInventory(client, "h1");
+    invalidateInventoryCache("h1");
+    const fresh = loadHostInventory(client, "h1");
+    const updated = inventory({ storage: [{ storage: "new", type: "dir" }] });
+    if (order === "new first") {
+      calls[1]!(updated);
+      await fresh;
+    }
+    calls[0]!(inventory());
+    await stale;
+    const concurrent = loadHostInventory(client, "h1");
+    expect(calls).toHaveLength(2);
+    if (order === "old first") calls[1]!(updated);
+    expect(await concurrent).toEqual(updated);
+    expect(await loadHostInventory(client, "h1")).toEqual(updated);
+  });
+
   it("refetches after invalidate or TTL expiry", async () => {
     vi.useFakeTimers();
     const listInventory = vi.fn(async () => inventory());

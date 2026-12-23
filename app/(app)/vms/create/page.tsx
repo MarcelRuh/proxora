@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Input, Label } from "@/components/ui/input";
+import { CreateField } from "@/components/guests/create-field";
 import { api } from "@/lib/api";
 import type { PublicHost } from "@/lib/types";
 import { PageHeader } from "@/components/layout/page-header";
@@ -23,6 +23,7 @@ import {
   type IsoCatalogItem,
 } from "@/lib/iso-images";
 import { storageIsIscsi, vmDiskStorages, VM_DISK_BUSES, VM_SCSI_CONTROLLERS } from "@/lib/vm-storage";
+import { CreateOptionsError } from "@/components/guests/create-options-error";
 import { useCreateOptions } from "@/components/guests/use-create-options";
 import { MemoryField } from "@/components/guests/memory-field";
 import { HostSelect, hostAllowsCreate } from "@/components/guests/host-select";
@@ -43,7 +44,7 @@ const selectClass =
 export default function CreateVmPage() {
   const { t } = useI18n();
   const qc = useQueryClient();
-  const { data: hosts } = useQuery({
+  const { data: hosts, isError: hostsFailed, refetch: reloadHosts } = useQuery({
     queryKey: ["hosts"],
     queryFn: () => api<{ hosts: PublicHost[] }>("/api/hosts"),
   });
@@ -90,7 +91,7 @@ export default function CreateVmPage() {
     ? { ...draft, hostId: creatable[0].id }
     : draft;
   const virtioDoneRef = useRef(false);
-  const { data: options, noSuggestion } = useCreateOptions(form.hostId, "dhcp", form.node);
+  const { data: options, noSuggestion, error, identityUnavailable } = useCreateOptions(form.hostId, "dhcp", form.node);
   const windowsSelected = Boolean(form.iso && isWindowsIso(form.iso));
   const { data: virtioRec } = useQuery({
     queryKey: ["virtio-recommended", form.hostId],
@@ -313,6 +314,8 @@ export default function CreateVmPage() {
   }, [progress, closeProgress]);
 
   const canSubmit =
+    !hostsFailed &&
+    !identityUnavailable &&
     Boolean(form.hostId) &&
     Boolean(form.node || options?.nodes[0]?.node) &&
     isValidNewVmid(form.vmid) &&
@@ -326,6 +329,7 @@ export default function CreateVmPage() {
       <PageHeader kicker={t("vms.kicker")} title={t("vms.create")} />
       <Card>
         <CardContent className="grid gap-3 pt-5 md:grid-cols-2">
+          <CreateOptionsError error={hostsFailed ? { message: "create.hostsFailed", retry: reloadHosts } : error} />
           <label className="text-sm md:col-span-2">
             {t("create.host")}
             <HostSelect
@@ -375,7 +379,7 @@ export default function CreateVmPage() {
             noSuggestion={noSuggestion}
             onChange={(v) => setForm({ ...form, vmid: Number(v) || 0 })}
           />
-          <Field label={t("create.name")} value={form.name} onChange={(name) => setForm({ ...form, name })} />
+          <CreateField label={t("create.name")} value={form.name} onChange={(name) => setForm({ ...form, name })} />
           <label className="text-sm md:col-span-2">
             {t("create.iso")}
             <select
@@ -533,12 +537,12 @@ export default function CreateVmPage() {
               {!luns.length ? <p className="mt-1 text-sm text-muted-foreground">{t("create.lunEmpty")}</p> : null}
             </label>
           ) : (
-            <Field label={t("create.disk")} value={form.diskSize} onChange={(diskSize) => setForm({ ...form, diskSize })} />
+            <CreateField label={t("create.disk")} value={form.diskSize} onChange={(diskSize) => setForm({ ...form, diskSize })} />
           )}
           {!iscsi || form.diskVolume ? null : (
-            <Field label={t("create.disk")} value={form.diskSize} onChange={(diskSize) => setForm({ ...form, diskSize })} />
+            <CreateField label={t("create.disk")} value={form.diskSize} onChange={(diskSize) => setForm({ ...form, diskSize })} />
           )}
-          <Field label={t("create.cores")} value={String(form.cores)} onChange={(v) => setForm({ ...form, cores: Number(v) || 1 })} />
+          <CreateField label={t("create.cores")} value={String(form.cores)} onChange={(v) => setForm({ ...form, cores: Number(v) || 1 })} />
           <MemoryField value={form.memory} onChange={(memory) => setForm({ ...form, memory })} />
           <label className="text-sm md:col-span-2">
             {t("create.bridge")}
@@ -588,15 +592,6 @@ export default function CreateVmPage() {
           setVirtioDownload(null);
         }}
       />
-    </div>
-  );
-}
-
-function Field({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
-  return (
-    <div className="space-y-1">
-      <Label>{label}</Label>
-      <Input value={value} onChange={(e) => onChange(e.target.value)} />
     </div>
   );
 }

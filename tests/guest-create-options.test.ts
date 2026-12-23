@@ -105,6 +105,10 @@ describe("create options merge", () => {
     expect(nextAutoVmid(0, 120, 0)).toBe(120);
   });
 
+  it("requests only the shared media catalog without a node", () => {
+    expect(createOptionsPath("h1", { media: "only" })).toBe("/api/hosts/h1/options?media=only");
+  });
+
   it("puts node and media on the options path", () => {
     expect(createOptionsPath("h1", { node: "pve2", media: true })).toBe(
       "/api/hosts/h1/options?node=pve2&media=1",

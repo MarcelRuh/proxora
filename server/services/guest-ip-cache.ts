@@ -55,7 +55,7 @@ export function applyCachedGuestIps(
   });
 }
 
-async function ipsFromGuest(
+export async function ipsFromGuest(
   client: ProxmoxClient,
   kind: "vm" | "lxc",
   guest: GuestListItem,
@@ -69,13 +69,16 @@ async function ipsFromGuest(
       : await client.lxc.config(guest.node, guest.vmid).catch(() => null);
   if (!cfg) return null;
   let ips = parseGuestConfigIps(cfg);
-  if (!ips.length && guest.status === "running") {
-    if (kind === "vm") {
-      const net = await client.vms.agentNetworkInterfaces(guest.node, guest.vmid).catch(() => null);
-      ips = parseAgentNetworkIps(net);
-    } else {
+  const hasDhcp = Object.entries(cfg).some(([key, value]) =>
+    /^(net|ipconfig)\d+$/i.test(key) && typeof value === "string" && /(?:^|,)ip=dhcp(?:,|$)/i.test(value),
+  );
+  if (guest.status === "running" && (!ips.length || hasDhcp)) {
+    if (kind === "lxc") {
       const ifaces = await client.lxc.interfaces(guest.node, guest.vmid).catch(() => null);
-      ips = parseLxcInterfaceIps(ifaces);
+      ips = uniqueGuestIps([...ips, ...parseLxcInterfaceIps(ifaces)]);
+    } else if (!/(?:^|,)(?:enabled=)?(?:0|off|false)(?:,|$)/i.test(String(cfg.agent))) {
+      const net = await client.vms.agentNetworkInterfaces(guest.node, guest.vmid).catch(() => null);
+      ips = uniqueGuestIps([...ips, ...parseAgentNetworkIps(net)]);
     }
   }
   rememberGuestIpCache(client, kind, guest.node, guest.vmid, ips);

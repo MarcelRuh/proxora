@@ -25,11 +25,11 @@ export function sameHostPlaceholder<T>(
 
 export function createOptionsPath(
   hostId: string,
-  extras?: { node?: string; media?: boolean; ips?: boolean },
+  extras?: { node?: string; media?: boolean | "only"; ips?: boolean },
 ): string {
   const q = new URLSearchParams();
   if (extras?.node) q.set("node", extras.node);
-  if (extras?.media) q.set("media", "1");
+  if (extras?.media) q.set("media", extras.media === "only" ? "only" : "1");
   if (extras?.ips) q.set("ips", "1");
   const qs = q.toString();
   return `/api/hosts/${hostId}/options${qs ? `?${qs}` : ""}`;

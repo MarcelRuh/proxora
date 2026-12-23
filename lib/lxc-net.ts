@@ -1,3 +1,6 @@
+import { ipv4Host } from "@/lib/create-ip";
+import { ValidationError } from "@/lib/errors";
+
 export type LxcIpMode = "dhcp" | "static";
 
 export function normalizeLxcCidr(value: string): string {
@@ -21,6 +24,7 @@ export function buildLxcNet0(input: {
     const cidr = normalizeLxcCidr(input.cidr ?? "");
     parts.push(`ip=${cidr}`);
     const gw = input.gateway?.trim();
+    if (gw && ipv4Host(cidr) === gw) throw new ValidationError("IPv4-Adresse und Gateway müssen verschieden sein.");
     if (gw) parts.push(`gw=${gw}`);
   }
   return parts.join(",");

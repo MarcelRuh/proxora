@@ -56,15 +56,14 @@ export async function loadHostInventory(
   const pending = inflight.get(key);
   if (pending) return pending;
 
-  const task = (async () => {
-    const inv = await client.listInventory();
-    cache.set(key, { ...inv, at: Date.now() });
-    return inv;
-  })();
+  const task = client.listInventory();
   inflight.set(key, task);
   try {
-    return await task;
+    const inv = await task;
+    // Invalidation may have retired this request while the host was responding.
+    if (inflight.get(key) === task) cache.set(key, { ...inv, at: Date.now() });
+    return inv;
   } finally {
-    inflight.delete(key);
+    if (inflight.get(key) === task) inflight.delete(key);
   }
 }

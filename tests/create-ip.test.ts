@@ -23,6 +23,25 @@ describe("guest IP from VMID", () => {
     expect(guestIpFromVmid("192.168.2.0", 100)).toBe("192.168.2.100");
   });
 
+  it("keeps suggestions inside the selected subnet, excluding network and broadcast", () => {
+    const net = { id: "10.0.0.0", prefix: 25, gateway: "10.0.0.1" };
+    expect(nextStaticVmid([], [], net.id, [net])).toBe(126);
+    expect(guestCidrFromVmid(net.id, 127, [net])).toBe("");
+    expect(guestCidrFromVmid(net.id, 200, [net])).toBe("");
+    expect(nextStaticVmid([], [], net.id, [{ ...net, prefix: 26 }])).toBeNull();
+    const upper = { ...net, id: "10.0.0.128", gateway: "10.0.0.253" };
+    expect(guestIpFromVmid(upper.id, 128, [upper])).toBeNull();
+    expect(nextStaticVmid([], [], upper.id, [upper])).toBe(252);
+    expect(guestIpFromVmid(upper.id, 253, [upper])).toBeNull();
+  });
+
+  it("respects point-to-point networks and single-host prefixes", () => {
+    const net = { id: "10.0.0.120", prefix: 31, gateway: "10.0.0.121" };
+    expect(nextStaticVmid([], [], net.id, [net])).toBe(120);
+    expect(nextStaticVmid([], [], net.id, [{ ...net, prefix: 32 }])).toBe(120);
+    expect(nextStaticVmid([120], [], net.id, [{ ...net, prefix: 32 }])).toBeNull();
+  });
+
   it("skips gateway and host IPs even with no guests", () => {
     const net = { id: "10.0.0.0", prefix: 24, gateway: "10.0.0.253" };
     expect(nextStaticVmid([], [], net.id, [net])).toBe(252);

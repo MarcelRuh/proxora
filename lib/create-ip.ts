@@ -89,9 +89,18 @@ export function guestIpNetwork(id: string, networks: GuestIpNetwork[] = GUEST_IP
 export function guestIpFromVmid(networkId: string, vmid: number, networks?: GuestIpNetwork[]): string | null {
   if (!Number.isInteger(vmid) || vmid < 1 || vmid > 255 || isReservedVmid(vmid)) return null;
   const net = guestIpNetwork(networkId, networks);
-  const [a, b, c] = net.id.split(".");
-  if (!a || !b || !c) return null;
-  return `${a}.${b}.${c}.${vmid}`;
+  const [a, b, c, last] = net.id.split(".");
+  if (!isIpv4(net.id) || !Number.isInteger(net.prefix) || net.prefix < 8 || net.prefix > 32) return null;
+  if (net.prefix > 24) {
+    // For smaller subnets the last octet also contains network bits.
+    const size = 2 ** (32 - net.prefix);
+    const first = Math.floor(Number(last) / size) * size;
+    const end = first + size - 1;
+    if (vmid < first || vmid > end) return null;
+    if (net.prefix <= 30 && (vmid === first || vmid === end)) return null;
+  }
+  const ip = `${a}.${b}.${c}.${vmid}`;
+  return ip === net.gateway ? null : ip;
 }
 
 /** Use the chosen network without fetching host inventories again on every change. */
@@ -103,7 +112,6 @@ export function nextStaticVmid(
 ): number | null {
   const net = guestIpNetwork(networkId, networks);
   const taken = new Set(usedIps);
-  taken.add(net.gateway);
   return nextDescendingVmid(usedVmids, (id) => {
     const ip = guestIpFromVmid(net.id, id, [net]);
     return ip === null || taken.has(ip);

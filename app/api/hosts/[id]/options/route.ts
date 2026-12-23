@@ -7,7 +7,12 @@ import { loadCreateIdentity, loadCreateMedia, loadCreateShell } from "@/server/s
 export const GET = apiRoute(["vm.create", "lxc.create", "vm.clone", "lxc.clone"], async (req, session, params) => {
   const url = new URL(req.url);
   const node = url.searchParams.get("node")?.trim() || undefined;
-  const media = url.searchParams.get("media") === "1";
+  const mediaMode = url.searchParams.get("media");
+  if (mediaMode === "only") {
+    const catalog = await withHostClient(params.id, session.user, (client) => loadCreateMedia(client, params.id));
+    return json(catalog);
+  }
+  const media = mediaMode === "1";
   const ips = url.searchParams.get("ips") === "1";
   const networks = await networksForHostId(params.id);
   const target = await getHostOrThrow(params.id, session.user);

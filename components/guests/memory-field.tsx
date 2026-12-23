@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import { Input, Label } from "@/components/ui/input";
 import { useI18n } from "@/components/i18n/locale-provider";
 import { formatMemoryMib, isMemoryPreset, MEMORY_PRESETS_MIB } from "@/lib/guest-memory";
@@ -22,16 +23,18 @@ export function MemoryField({
   inputClassName?: string;
 }) {
   const { t } = useI18n();
+  const presetId = useId();
   const title = label ?? t("create.memory");
   const preset = isMemoryPreset(value) ? String(value) : "custom";
 
   return (
     <div className="space-y-1">
-      <Label>
+      <Label htmlFor={presetId}>
         {title}
         {hint ? <span className="ml-1 text-xs font-normal text-muted-foreground">{hint}</span> : null}
       </Label>
       <select
+        id={presetId}
         className={selectClass}
         value={preset}
         onChange={(e) => {
@@ -53,6 +56,7 @@ export function MemoryField({
       </select>
       <Input
         className={cn("mt-1", inputClassName)}
+        aria-label={`${title} – ${t("create.memoryCustom")}`}
         inputMode="numeric"
         value={value ? String(value) : ""}
         onChange={(e) => onChange(Math.max(0, Number(e.target.value) || 0))}

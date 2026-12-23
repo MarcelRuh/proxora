@@ -100,6 +100,32 @@ describe("collectUsedGuestIps cache", () => {
     expect(config).not.toHaveBeenCalled();
   });
 
+  it("checks DHCP leases of running containers before caching an empty result", async () => {
+    const interfaces = vi.fn(async () => [{ name: "eth0", inet: "10.0.0.253/24" }]);
+    const client = {
+      http: { baseUrl: "https://pve.test" },
+      listInventory: async () => ({ vms: [], containers: [listedGuest(105)] }),
+      lxc: { config: async () => ({ net0: "name=eth0,ip=dhcp" }), interfaces },
+    } as unknown as ProxmoxClient;
+    expect((await collectUsedGuestIps(client, "h1")).ips).toEqual(["10.0.0.253"]);
+    expect((await collectUsedGuestIps(client, "h1")).ips).toEqual(["10.0.0.253"]);
+    expect(interfaces).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks a running VM agent for DHCP and preserves configured IPs", async () => {
+    const client = {
+      http: { baseUrl: "https://pve.test" },
+      listInventory: async () => ({ vms: [listedGuest(105)], containers: [] }),
+      vms: {
+        config: async () => ({ agent: "enabled=1", ipconfig0: "ip=dhcp", ipconfig1: "ip=10.0.1.105/24" }),
+        agentNetworkInterfaces: async () => ({
+          result: [{ name: "ens18", "ip-addresses": [{ "ip-address": "10.0.0.252", "ip-address-type": "ipv4" }] }],
+        }),
+      },
+    } as unknown as ProxmoxClient;
+    expect((await collectUsedGuestIps(client, "h1")).ips.sort()).toEqual(["10.0.0.252", "10.0.1.105"]);
+  });
+
   it("loads config only for cache misses", async () => {
     const config = vi.fn(async () => ({ ipconfig0: "ip=10.0.0.9/24,gw=10.0.0.1" }));
     const client = {
