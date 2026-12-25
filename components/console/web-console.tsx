@@ -42,7 +42,6 @@ export function WebConsole({ hostId, node, kind, vmid, cmd, initialInput, fill, 
   const sshBufRef = useRef("");
   const captureRef = useRef(false);
   const sawOutputRef = useRef(false);
-  const initialInputRef = useRef(initialInput);
   const initialSentRef = useRef(false);
   // Both survive a reconnect on purpose: one confirmed start sends at most once.
   const upgradeTargetRef = useRef<string | null>(null);
@@ -52,12 +51,15 @@ export function WebConsole({ hostId, node, kind, vmid, cmd, initialInput, fill, 
     tRef.current = t;
     onDisconnectedRef.current = onDisconnected;
     fontSizeRef.current = fontSize;
-    initialInputRef.current = initialInput;
   });
+
+  // Reconnecting the same console doesn't confirm a second installation.
+  useEffect(() => {
+    initialSentRef.current = false;
+  }, [hostId, node, kind, vmid, cmd, initialInput]);
 
   useEffect(() => {
     if (!containerRef.current) return;
-    initialSentRef.current = false;
     const upgradeTarget = cmd === "upgrade" ? `${hostId}\n${node}` : null;
     if (upgradeTargetRef.current !== upgradeTarget || typeof upgradeGateRef.current === "object") upgradeGateRef.current = "waiting";
     upgradeTargetRef.current = upgradeTarget;
@@ -190,8 +192,12 @@ export function WebConsole({ hostId, node, kind, vmid, cmd, initialInput, fill, 
         if (next.gate === "closed") clearInterval(injectTimer);
         return;
       }
-      const pending = initialInputRef.current?.trim();
-      if (!pending || initialSentRef.current || ws.readyState !== WebSocket.OPEN) return;
+      const pending = initialInput?.trim();
+      if (!pending || initialSentRef.current) {
+        clearInterval(injectTimer);
+        return;
+      }
+      if (ws.readyState !== WebSocket.OPEN) return;
       const buffer = term.buffer.active;
       const row = buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString(true) ?? "";
       if (!lxcShellPrompt(row)) return;

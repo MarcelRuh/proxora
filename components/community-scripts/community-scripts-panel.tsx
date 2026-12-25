@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   ArrowDownAZ,
@@ -31,7 +31,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { WebConsole } from "@/components/console/web-console";
-import { api } from "@/lib/api";
+import { api, ApiRequestError, isNetworkFetchError } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
 import { useI18n } from "@/components/i18n/locale-provider";
 import { useCan } from "@/components/auth/session-user";
@@ -75,6 +75,20 @@ type RunResponse = {
   pageUrl: string;
   script: CommunityScriptSummary;
 };
+
+const CATALOG_QUERY_KEY = ["community-scripts"];
+
+/** The unfiltered catalog is never legitimately empty, so an empty answer counts as a failed load. */
+async function fetchCatalog(refresh = false): Promise<CatalogResponse> {
+  const catalog = await api<CatalogResponse>(`/api/community-scripts${refresh ? "?refresh=1" : ""}`);
+  if (!catalog.scripts?.length) throw new Error("Community Scripts catalog is empty");
+  return catalog;
+}
+
+/** Server-provided reason; browser network errors and the empty catalog add nothing useful. */
+function catalogErrorDetail(error: unknown): string | undefined {
+  return error instanceof ApiRequestError && !isNetworkFetchError(error) ? error.message : undefined;
+}
 
 const KIND_OPTIONS: CommunityScriptKind[] = ["lxc", "vm", "addon", "pve", "turnkey"];
 const PAGE_SIZE = 48;
@@ -134,14 +148,14 @@ function FilterChip({
   active: boolean;
   icon: LucideIcon;
   label: string;
-  count: number;
+  count?: number;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
       aria-pressed={active}
-      disabled={!active && count === 0}
+      disabled={!active && !count}
       onClick={onClick}
       className={cn(
         "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors",
@@ -153,14 +167,16 @@ function FilterChip({
     >
       <Icon className="h-3.5 w-3.5" />
       {label}
-      <span
-        className={cn(
-          "rounded-full px-1.5 text-[10px] tabular-nums",
-          active ? "bg-primary/25 text-foreground" : "bg-foreground/[0.07]",
-        )}
-      >
-        {count}
-      </span>
+      {count !== undefined ? (
+        <span
+          className={cn(
+            "rounded-full px-1.5 text-[10px] tabular-nums",
+            active ? "bg-primary/25 text-foreground" : "bg-foreground/[0.07]",
+          )}
+        >
+          {count}
+        </span>
+      ) : null}
     </button>
   );
 }
@@ -253,11 +269,13 @@ export function CommunityScriptsPanel({
   const peerOk = activeHost ? peerHostAllowsPermission(activeHost, "hosts.console") : true;
   const canRun = Boolean(canConsole && hostOnline && peerOk && hostId);
 
-  const { data, isLoading, isFetching, error, refetch, isError } = useQuery({
-    queryKey: ["community-scripts"],
-    queryFn: () => api<CatalogResponse>("/api/community-scripts"),
+  const queryClient = useQueryClient();
+  const { data, isLoading, isFetching, error, isError } = useQuery({
+    queryKey: CATALOG_QUERY_KEY,
+    queryFn: () => fetchCatalog(),
     staleTime: 5 * 60_000,
   });
+  const errorDetail = catalogErrorDetail(error);
 
   const hasStats = data?.hasInstallStats === true;
   const sortOptions = COMMUNITY_SCRIPT_SORTS.filter((item) => hasStats || !STATS_SORTS.has(item));
@@ -297,12 +315,19 @@ export function CommunityScriptsPanel({
   }
 
   async function refreshCatalog() {
+    // Read the live state: a second click can arrive before the disabled button has rendered.
+    if (queryClient.isFetching({ queryKey: CATALOG_QUERY_KEY })) return;
     try {
-      await api<CatalogResponse>("/api/community-scripts?refresh=1");
-      await refetch();
-      toast.success(t("cs.refreshDone"));
+      const catalog = await queryClient.fetchQuery({
+        queryKey: CATALOG_QUERY_KEY,
+        queryFn: () => fetchCatalog(true),
+        staleTime: 0,
+        retry: false,
+      });
+      if (catalog.stale) toast.warning(t("cs.staleCache"));
+      else toast.success(t("cs.refreshDone"));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t("cs.loadFailed"));
+      toast.error(t("cs.loadFailed"), { description: catalogErrorDetail(err) });
     }
   }
 
@@ -312,7 +337,11 @@ export function CommunityScriptsPanel({
     try {
       const result = await api<RunResponse>(`/api/hosts/${hostId}/community-scripts/run`, {
         method: "POST",
-        body: JSON.stringify({ slug: script.slug, confirm: true }),
+        body: JSON.stringify({
+          slug: script.slug,
+          confirm: true,
+          confirmedSource: communityScriptRawUrl(script.kind, script.slug, script.isDev),
+        }),
       });
       setSelected(null);
       setShell({
@@ -438,7 +467,7 @@ export function CommunityScriptsPanel({
               active={kinds.includes(item)}
               icon={KIND_ICONS[item]}
               label={t(`cs.kindChip.${item}`)}
-              count={facets.kinds[item]}
+              count={data ? facets.kinds[item] : undefined}
               onClick={() => setKinds((list) => toggle(list, item))}
             />
           ))}
@@ -449,7 +478,7 @@ export function CommunityScriptsPanel({
               active={flags.includes(item)}
               icon={FLAG_ICONS[item]}
               label={t(`cs.flag.${item}`)}
-              count={facets.flags[item]}
+              count={data ? facets.flags[item] : undefined}
               onClick={() => setFlags((list) => toggle(list, item))}
             />
           ))}
@@ -472,8 +501,15 @@ export function CommunityScriptsPanel({
 
       {isError ? (
         <div className="flex flex-wrap items-center gap-2 text-sm text-destructive">
-          <span>{error instanceof Error ? error.message : t("cs.loadFailed")}</span>
-          <Button type="button" size="sm" variant="outline" onClick={() => void refreshCatalog()}>
+          <span>{t("cs.loadFailed")}</span>
+          {errorDetail ? <span className="text-muted-foreground">{errorDetail}</span> : null}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={isFetching}
+            onClick={() => void refreshCatalog()}
+          >
             {t("cs.retry")}
           </Button>
         </div>
@@ -598,7 +634,7 @@ export function CommunityScriptsPanel({
                     variant="ghost"
                     className="h-7 px-2"
                     onClick={() => {
-                      void copyText(communityScriptInstallCommand(detail.kind, detail.slug)).then((ok) => {
+                      void copyText(communityScriptInstallCommand(detail.kind, detail.slug, detail.isDev)).then((ok) => {
                         if (ok) toast.success(t("cs.copied"));
                         else toast.error(t("cs.copyFailed"));
                       });
@@ -609,7 +645,7 @@ export function CommunityScriptsPanel({
                   </Button>
                 </div>
                 <p className="break-all rounded-[var(--ui-radius)] border border-border bg-foreground/[0.03] p-2 font-mono text-[11px]">
-                  {communityScriptInstallCommand(detail.kind, detail.slug)}
+                  {communityScriptInstallCommand(detail.kind, detail.slug, detail.isDev)}
                 </p>
               </div>
               <div className="flex flex-wrap justify-end gap-2">
@@ -640,7 +676,7 @@ export function CommunityScriptsPanel({
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={() => openLink(communityScriptRawUrl(detail.kind, detail.slug), t("cs.openSource"))}
+                  onClick={() => openLink(communityScriptRawUrl(detail.kind, detail.slug, detail.isDev), t("cs.openSource"))}
                 >
                   {t("cs.openSource")}
                   <ExternalLink className="h-3.5 w-3.5" />
@@ -670,9 +706,10 @@ export function CommunityScriptsPanel({
           </DialogHeader>
           {selected ? (
             <div className="space-y-3 text-sm">
+              {selected.isDev ? <p className="text-warning">{t("cs.testingWarning")}</p> : null}
               <p className="text-muted-foreground">{selected.description}</p>
               <p className="break-all rounded-[var(--ui-radius)] border border-border bg-foreground/[0.03] p-2 font-mono text-[11px]">
-                {communityScriptInstallCommand(selected.kind, selected.slug)}
+                {communityScriptInstallCommand(selected.kind, selected.slug, selected.isDev)}
               </p>
               <div className="flex justify-end gap-2">
                 <Button type="button" variant="outline" onClick={() => setSelected(null)}>

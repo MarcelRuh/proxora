@@ -15,6 +15,7 @@ const bodySchema = z.object({
   slug: z.string().min(1).max(80),
   node: z.string().min(1).optional(),
   confirm: z.literal(true),
+  confirmedSource: z.string().max(512).optional(),
 });
 
 export const POST = apiRoute("hosts.console", async (req, session, params) => {
@@ -22,7 +23,7 @@ export const POST = apiRoute("hosts.console", async (req, session, params) => {
   if (!isSafeCommunityScriptSlug(body.slug)) {
     throw new ValidationError("Ungültiger Script-Slug");
   }
-  const install = await assertCommunityScriptInstallable(body.slug);
+  const install = await assertCommunityScriptInstallable(body.slug, body.confirmedSource);
   const node = await withHostClient(params.id, session.user, async (client) => {
     const names = inventoryNodeNames(await loadHostInventory(client, params.id));
     const picked = pickHostConsoleNode(

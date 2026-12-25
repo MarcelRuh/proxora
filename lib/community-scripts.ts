@@ -88,8 +88,9 @@ export function communityScriptSourcePath(kind: CommunityScriptKind, slug: strin
   return `${dir}/${safe}.sh`;
 }
 
-export function communityScriptRawUrl(kind: CommunityScriptKind, slug: string): string {
-  return `${COMMUNITY_SCRIPTS_RAW_BASE}/${communityScriptSourcePath(kind, slug)}`;
+export function communityScriptRawUrl(kind: CommunityScriptKind, slug: string, isDev = false): string {
+  const base = isDev ? "https://raw.githubusercontent.com/community-scripts/DevScripts/main" : COMMUNITY_SCRIPTS_RAW_BASE;
+  return `${base}/${communityScriptSourcePath(kind, slug)}`;
 }
 
 export function communityScriptPageUrl(slug: string): string {
@@ -124,8 +125,8 @@ export function communityScriptLogoSrc(logo: string | null | undefined): string 
 }
 
 /** One-liner pasted into the Proxmox host shell (same shape as community-scripts.org). */
-export function communityScriptInstallCommand(kind: CommunityScriptKind, slug: string): string {
-  const url = communityScriptRawUrl(kind, slug);
+export function communityScriptInstallCommand(kind: CommunityScriptKind, slug: string, isDev = false): string {
+  const url = communityScriptRawUrl(kind, slug, isDev);
   return `bash -c "$(curl -fsSL ${url})"`;
 }
 
@@ -189,8 +190,12 @@ export function parseCommunityScriptSummary(raw: Record<string, unknown>): Commu
   const id = typeof raw.id === "string" ? raw.id : "";
   const name = typeof raw.name === "string" ? raw.name.trim() : "";
   const slug = typeof raw.slug === "string" ? raw.slug.trim() : "";
-  if (!id || !name || !slug) return null;
+  if (!id || !name || !isSafeCommunityScriptSlug(slug)) return null;
   if (raw.is_deleted === true || raw.is_disabled === true) return null;
+  if (Array.isArray(raw.platforms) && !raw.platforms.includes("pve")) return null;
+  // PocketBase returns an ID, the public catalog expands it into { id, type }.
+  const typeId = raw.type && typeof raw.type === "object" ? (raw.type as { id?: unknown }).id : raw.type;
+  if (raw.type != null && (typeof typeId !== "string" || !Object.hasOwn(TYPE_BY_ID, typeId))) return null;
   const resources = defaultResources(raw.install_methods);
   const categoryIds = Array.isArray(raw.categories)
     ? raw.categories.filter((item): item is string => typeof item === "string")
@@ -201,7 +206,7 @@ export function parseCommunityScriptSummary(raw: Record<string, unknown>): Commu
     slug,
     description: typeof raw.description === "string" ? raw.description.trim() : "",
     logo: typeof raw.logo === "string" && raw.logo ? raw.logo : null,
-    kind: communityScriptKindFromTypeId(raw.type),
+    kind: communityScriptKindFromTypeId(typeId),
     categoryIds,
     port: numOrNull(raw.port) && Number(raw.port) > 0 ? Number(raw.port) : null,
     privileged: raw.privileged === true,

@@ -16,8 +16,8 @@ export const GET = apiRoute("hosts.view", async (_req, _session, params) => {
   if (!script) throw new NotFoundError("Script not found");
   return json({
     script,
-    command: communityScriptInstallCommand(script.kind, script.slug),
-    sourceUrl: communityScriptRawUrl(script.kind, script.slug),
+    command: communityScriptInstallCommand(script.kind, script.slug, script.isDev),
+    sourceUrl: communityScriptRawUrl(script.kind, script.slug, script.isDev),
     pageUrl: communityScriptPageUrl(script.slug),
   });
 });
