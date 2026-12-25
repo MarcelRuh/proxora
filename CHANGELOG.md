@@ -4,13 +4,16 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [2.7.10] – 2026-12-25
+
 ### Upgrade note
 
 - Before the first self-update from 2.7.9 or earlier, move manual dumps and custom files outside the installation directory. The old updater still runs for that upgrade. Automatic backups in the separate Docker volume are unaffected.
 
 ### Fixed
 
-- Community Scripts uses the public catalog when the database returns no entries. Empty responses no longer replace the last working catalog. Testing scripts show a warning and use the DevScripts repository after confirmation. Reconnecting the console no longer resends a confirmed installation command.
+- Community Scripts now loads the public catalog when the database is unavailable or returns no entries. This catalog may omit CPU, memory, disk, port and documentation details. Empty responses no longer replace a working catalog. A failed load shows a retry button.
+- Testing scripts show a warning and use the DevScripts repository after confirmation. Reconnecting the console no longer resends a confirmed installation command.
 - Guest creation now reports inventory failures on the selected host, accounts for DHCP addresses on mixed networks and keeps late inventory responses from replacing newer data. Static IP suggestions respect subnet boundaries. Incomplete target config checks can be retried using cached results. LXC rejects a gateway that matches the guest address.
 - VM and LXC forms offer retries, preserve manual input and load media without a second guest scan. Field labels and primary button contrast have been improved. Shared page previews use the configured server origin.
 - Self-updates preserve unrelated files at the installation root, recover from interrupted runs, enforce download timeouts and stop active pulls and Compose jobs before unlocking on interruption. When another service fails after an app replacement, the updater keeps the version pin aligned with the deployed image. The restore smoke test cleans up its own temporary database on failure.
