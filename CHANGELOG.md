@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [2.7.11] – 2026-12-31
+
 ### Added
 
 - Show database backup and restore checks, update status and catalog availability on the dashboard. Report backup failures, overdue checks and recovery through existing notifications.
