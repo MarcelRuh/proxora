@@ -148,6 +148,11 @@ h1 {
   color: #b8f3ff;
 }
 
+.banner button {
+  margin-top: 10px;
+  padding: 8px 12px;
+}
+
 .banner-error {
   border-color: rgba(255, 107, 138, 0.35);
   background: rgba(255, 107, 138, 0.08);

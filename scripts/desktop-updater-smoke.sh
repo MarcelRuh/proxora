@@ -1,71 +1,44 @@
 #!/usr/bin/env bash
-# Validate that a GitHub release has a usable Tauri updater manifest + signed assets.
-# Usage: scripts/desktop-updater-smoke.sh [v2.4.8] [--repo MarcelRuh/proxora]
+# After publishing: can an installed desktop client see and download the update?
+# Reads the updater endpoint from tauri.conf.json without logging in, like the app does.
+# Completeness and signatures are checked before publishing by scripts/verify-release.py.
+# Usage: scripts/desktop-updater-smoke.sh [v2.7.10]   (without a tag: whatever is published)
+# Env: UPDATER_ENDPOINT, SMOKE_ATTEMPTS (default 10), SMOKE_DELAY in seconds (default 15)
 set -euo pipefail
 
-REPO="MarcelRuh/proxora"
-TAG="${1:-}"
-if [[ "${2:-}" == "--repo" ]]; then
-  REPO="${3:?repo}"
-elif [[ "${1:-}" == "--repo" ]]; then
-  REPO="${2:?repo}"
-  TAG="${3:-}"
-fi
+expected="${1:-}"
+expected="${expected#v}"
+attempts="${SMOKE_ATTEMPTS:-10}"
+delay="${SMOKE_DELAY:-15}"
+config="$(dirname "$0")/../desktop/src-tauri/tauri.conf.json"
 
-if [[ -z "$TAG" ]]; then
-  TAG="$(gh release view -R "$REPO" --json tagName --jq .tagName)"
-fi
+# Prints a Python expression over the JSON document `d` on stdin.
+json() {
+  python3 -c "import json, sys; d = json.load(sys.stdin); print($1)"
+}
 
-echo "==> Smoke-checking desktop updater for ${REPO} ${TAG}"
-tmpdir="$(mktemp -d)"
-trap 'rm -rf "$tmpdir"' EXIT
+fetch() {
+  curl --fail --silent --show-error --location --max-time 60 "$@"
+}
 
-gh release download "$TAG" -R "$REPO" -D "$tmpdir" -p latest.json
-gh release download "$TAG" -R "$REPO" -D "$tmpdir" -p '*.sig' || true
-# Asset metadata via gh (works for draft releases; public HTTP HEAD often 404s on drafts).
-gh release view "$TAG" -R "$REPO" --json assets,isDraft >"$tmpdir/release.json"
+endpoint="${UPDATER_ENDPOINT:-$(json 'd["plugins"]["updater"]["endpoints"][0]' <"$config")}"
 
-python3 - <<PY
-import json
-from pathlib import Path
-from urllib.parse import unquote, urlparse
+# GitHub needs a moment until "latest" points to a release that was just published.
+version=""
+for ((try = 1; try <= attempts; try++)); do
+  if manifest="$(fetch "$endpoint")" && version="$(json 'd["version"]' <<<"$manifest")"; then
+    [[ -z "$expected" || "$version" == "$expected" ]] && break
+  fi
+  if ((try == attempts)); then
+    echo "error: ${endpoint} offers '${version:-nothing}', expected '${expected:-any version}'" >&2
+    exit 1
+  fi
+  sleep "$delay"
+done
+echo "ok: updater offers ${version}"
 
-p = Path("${tmpdir}") / "latest.json"
-data = json.loads(p.read_text())
-ver = str(data.get("version", "")).lstrip("v")
-tag = "${TAG}".lstrip("v")
-assert ver == tag, f"latest.json version {ver!r} != tag {tag!r}"
-
-release = json.loads(Path("${tmpdir}/release.json").read_text())
-assets = {a["name"]: a for a in (release.get("assets") or []) if a.get("name")}
-platforms = data.get("platforms") or {}
-optional = ("linux-x86_64-deb", "linux-x86_64-rpm", "darwin-aarch64", "darwin-x86_64")
-for key in ("linux-x86_64", "windows-x86_64", *(k for k in optional if k in platforms)):
-    entry = platforms.get(key)
-    assert isinstance(entry, dict), f"missing platform {key}"
-    url = entry.get("url") or ""
-    assert url, f"{key}.url missing"
-    sig = entry.get("signature") or ""
-    assert len(sig) > 80, f"{key}.signature too short"
-    assert "github.com" in url, f"{key}.url unexpected: {url}"
-    name = unquote(urlparse(url).path.rsplit("/", 1)[-1])
-    asset = assets.get(name)
-    assert asset, f"{key}: asset {name!r} missing from release"
-    for suffix in ("deb", "rpm"):
-        if key.endswith(f"-{suffix}"):
-            assert name.endswith(f".{suffix}"), f"{key}: expected a .{suffix} package, got {name!r}"
-    size = int(asset.get("size") or 0)
-    assert size > 1_000_000, f"{key}: asset size too small: {size}"
-print("ok: latest.json platforms", ", ".join(sorted(platforms)))
-if release.get("isDraft"):
-    print("ok: draft release assets verified via gh API")
-PY
-
-sig_count="$(find "$tmpdir" -type f -name '*.sig' | wc -l | tr -d ' ')"
-if [[ "$sig_count" -lt 1 ]]; then
-  echo "warn: no .sig assets downloaded (embedded signature in latest.json still required)" >&2
-else
-  echo "ok: ${sig_count} .sig asset(s) present"
-fi
-
-echo "==> Desktop updater smoke OK"
+urls="$(json '"\n".join(sorted({p["url"] for p in d["platforms"].values()}))' <<<"$manifest")"
+while IFS= read -r url; do
+  fetch --range 0-0 --output /dev/null "$url"
+  echo "ok: ${url##*/}"
+done <<<"$urls"

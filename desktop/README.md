@@ -45,8 +45,8 @@ If the server cannot be loaded, the app stays on (or returns to) the setup scree
 
 The app checks for updates on start and via **Proxora → Check for updates…**. Updates are signed (Tauri updater, `latest.json` on the GitHub release).
 
-- AppImage, Windows and macOS download and install updates themselves, then restart.
-- `.deb` / `.rpm`: the start check only reports a new version. **Check for updates…** installs the signed package of the same type and asks for the admin password. If a release has no such package, download it from the Proxora page.
+- A check only reports a new version. Nothing is downloaded, installed or restarted until you choose **Install and restart…** and confirm in the native menu. Cancel or dismiss the menu to keep working.
+- `.deb` / `.rpm`: installs the signed package of the same type and asks for the admin password. If a release has no such package, download it from the Proxora page.
 
 ## Build
 

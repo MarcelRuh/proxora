@@ -142,6 +142,9 @@ pub const TITLEBAR_BOOTSTRAP: &str = r##"(function () {
       "#" + BAR_ID + " .px-sub{color:#a0a0b0;font-weight:600;letter-spacing:0.08em;text-transform:uppercase;font-size:10px;opacity:0.9;}",
       "#" + BAR_ID + " .px-status{display:none;max-width:min(420px,46vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-left:8px;padding:3px 8px;border-radius:3px;font-size:11px;font-weight:600;letter-spacing:0.02em;-webkit-app-region:no-drag;}",
       "#" + BAR_ID + " .px-status.show{display:inline-block;}",
+      "#" + BAR_ID + " .px-status-actions{display:inline-flex;flex-shrink:0;-webkit-app-region:no-drag;}",
+      "#" + BAR_ID + " .px-status-actions button{margin-left:6px;padding:3px 8px;border:1px solid rgba(61,224,255,0.45);border-radius:3px;background:transparent;color:#b8f3ff;font:inherit;font-size:11px;font-weight:600;white-space:nowrap;cursor:pointer;}",
+      "#" + BAR_ID + " .px-status-actions button:hover{background:rgba(61,224,255,0.16);}",
       "#" + BAR_ID + " .px-status.info{background:rgba(61,224,255,0.12);color:#b8f3ff;}",
       "#" + BAR_ID + " .px-status.ok{background:rgba(52,211,153,0.14);color:#a7f3d0;}",
       "#" + BAR_ID + " .px-status.err{background:rgba(255,0,110,0.14);color:#ffb3c8;}",
@@ -178,6 +181,8 @@ pub const TITLEBAR_BOOTSTRAP: &str = r##"(function () {
       clearTimeout(toastTimer);
       toastTimer = null;
     }
+    var actions = document.querySelector("#" + BAR_ID + " .px-status-actions");
+    if (actions) actions.textContent = "";
     if (!message) {
       el.className = "px-status";
       el.textContent = "";
@@ -194,32 +199,52 @@ pub const TITLEBAR_BOOTSTRAP: &str = r##"(function () {
     }
   }
 
+  function addStatusAction(label, onClick) {
+    var actions = document.querySelector("#" + BAR_ID + " .px-status-actions");
+    if (!actions) return;
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = label;
+    btn.addEventListener("click", onClick);
+    actions.appendChild(btn);
+  }
+
+  function installUpdate() {
+    invokeOrScheme("install_update", "install-update").catch(function (err) {
+      setStatus(
+        "Update failed: " + (err && err.message ? err.message : String(err)),
+        "err",
+        8000
+      );
+    });
+  }
+
   function showUpdateDetail(detail) {
     if (!detail || !detail.status) return;
+    var name = "Update " + (detail.version || "");
     if (detail.status === "available") {
-      setStatus("Update " + (detail.version || "") + " found — downloading…", "info", 0);
-      return;
-    }
-    if (detail.status === "installed") {
-      setStatus("Update " + (detail.version || "") + " installed — restarting…", "ok", 0);
-      return;
-    }
-    if (detail.status === "upToDate") {
-      setStatus("Desktop client is up to date", "ok", 4500);
-      return;
-    }
-    if (detail.status === "manual") {
-      var name = "Update " + (detail.version || "") + " available";
       setStatus(
-        detail.reason === "confirm"
-          ? name + " — choose Check for updates… in the menu to install it (admin password required)"
-          : name + " — download the new package from your Proxora server (Proxora → Download clients)",
+        name + " available" + (detail.package ? " (asks for the admin password)" : ""),
+        "info",
+        0
+      );
+      addStatusAction("Install and restart…", installUpdate);
+      addStatusAction("Later", function () {
+        setStatus("");
+      });
+    } else if (detail.status === "manual") {
+      setStatus(
+        name + " available — download the new package from your Proxora server (Proxora → Download clients)",
         "info",
         15000
       );
-      return;
-    }
-    if (detail.status === "error") {
+    } else if (detail.status === "downloading") {
+      setStatus(name + " is downloading…", "info", 0);
+    } else if (detail.status === "installed") {
+      setStatus(name + " installed — restarting…", "ok", 0);
+    } else if (detail.status === "upToDate") {
+      setStatus("Desktop client is up to date", "ok", 4500);
+    } else if (detail.status === "error") {
       setStatus("Update failed: " + (detail.message || "unknown error"), "err", 8000);
     }
   }
@@ -256,6 +281,7 @@ pub const TITLEBAR_BOOTSTRAP: &str = r##"(function () {
       '<span class="px-brand" data-tauri-drag-region>PROXORA</span>' +
       '<span class="px-sub" data-tauri-drag-region>Desktop</span>' +
       '<span class="px-status" aria-live="polite"></span>' +
+      '<span class="px-status-actions"></span>' +
       "</div>" +
       '<div class="px-actions">' +
       '<div class="px-menu">' +
@@ -304,6 +330,12 @@ pub const TITLEBAR_BOOTSTRAP: &str = r##"(function () {
             setMaxIcon(max, Boolean(maximized));
           })
           .catch(function () {});
+      });
+      // Buttons sit inside the drag area: a click must not move or maximize the window.
+      ["mousedown", "dblclick"].forEach(function (type) {
+        bar.querySelector(".px-status-actions").addEventListener(type, function (ev) {
+          ev.stopPropagation();
+        });
       });
     }
 

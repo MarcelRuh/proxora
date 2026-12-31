@@ -10,9 +10,9 @@ use std::sync::Mutex;
 use tauri::menu::{MenuBuilder, MenuItem, PredefinedMenuItem, SubmenuBuilder};
 use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
-use tauri_plugin_updater::UpdaterExt;
+use tauri_plugin_updater::{Update, UpdaterExt};
 use url::Url;
-use url_util::{is_setup_url, normalize_server_url, same_origin};
+use url_util::{is_restorable_page, is_setup_url, normalize_server_url, same_origin};
 
 struct AppState {
   prefs: Mutex<Prefs>,
@@ -90,6 +90,9 @@ fn handle_desktop_scheme(app: &tauri::AppHandle, url: &str) -> bool {
     "check-updates" => {
       spawn_update_check(app, true);
     }
+    "install-update" => {
+      install_update(app.clone());
+    }
     "reload" => {
       if let Some(window) = app.get_webview_window("main") {
         let _ = window.reload();
@@ -133,7 +136,7 @@ fn navigate_main(app: &tauri::AppHandle, target: Url) -> Result<(), String> {
 
 fn open_server(app: &tauri::AppHandle, server_url: &str, last_page: Option<&str>) -> Result<(), String> {
   let target = last_page
-    .filter(|p| same_origin(p, server_url))
+    .filter(|page| is_restorable_page(page, server_url))
     .unwrap_or(server_url);
   let parsed = Url::parse(target).map_err(|e| e.to_string())?;
   navigate_main(app, parsed)
@@ -154,93 +157,116 @@ fn emit_update_event(app: &tauri::AppHandle, detail: serde_json::Value) {
   eval_main(app, &js);
 }
 
-async fn run_update_check(app: tauri::AppHandle, interactive: bool) {
-  let updater = match app.updater() {
-    Ok(u) => u,
-    Err(err) => {
-      if interactive {
-        emit_update_event(
-          &app,
-          serde_json::json!({ "status": "error", "message": err.to_string() }),
-        );
-      }
-      return;
-    }
-  };
-
-  match updater.check().await {
-    Ok(Some(update)) => {
-      let version = update.version.clone();
-      if let Some(reason) = manual_update_reason(&update, interactive) {
-        emit_update_event(
-          &app,
-          serde_json::json!({ "status": "manual", "version": version, "reason": reason }),
-        );
-        return;
-      }
-      emit_update_event(
-        &app,
-        serde_json::json!({ "status": "available", "version": version }),
-      );
-      if let Err(err) = update.download_and_install(|_, _| {}, || {}).await {
-        emit_update_event(
-          &app,
-          serde_json::json!({ "status": "error", "message": err.to_string() }),
-        );
-        return;
-      }
-      emit_update_event(
-        &app,
-        serde_json::json!({ "status": "installed", "version": version }),
-      );
-      app.restart();
-    }
-    Ok(None) => {
-      if interactive {
-        emit_update_event(&app, serde_json::json!({ "status": "upToDate" }));
-      }
-    }
-    Err(err) => {
-      if interactive {
-        emit_update_event(
-          &app,
-          serde_json::json!({ "status": "error", "message": err.to_string() }),
-        );
-      }
-    }
+/// What an update check reports. Checking never installs; that is `run_update_install`.
+fn check_report(outcome: Result<Option<UpdateOffer>, String>, interactive: bool) -> Option<serde_json::Value> {
+  match outcome {
+    Ok(Some(offer)) => Some(offer.report()),
+    // The startup check stays silent unless there is something to install.
+    _ if !interactive => None,
+    Ok(None) => Some(serde_json::json!({ "status": "upToDate" })),
+    Err(message) => Some(error_report(&message)),
   }
 }
 
-/// .deb/.rpm installs can only be replaced by a signed package of the same type, and installing one
-/// asks for an admin password. Without such a package the updater would fetch the AppImage and fail.
+fn error_report(message: &str) -> serde_json::Value {
+  serde_json::json!({ "status": "error", "message": message })
+}
+
+struct UpdateOffer {
+  version: String,
+  package: Option<&'static str>,
+  installable: bool,
+}
+
+impl UpdateOffer {
+  fn new(update: &Update) -> Self {
+    let package = installed_package();
+    Self {
+      version: update.version.clone(),
+      package,
+      installable: is_installable(package, update.download_url.path()),
+    }
+  }
+
+  fn report(&self) -> serde_json::Value {
+    let status = if self.installable { "available" } else { "manual" };
+    serde_json::json!({ "status": status, "version": self.version, "package": self.package })
+  }
+}
+
+/// .deb/.rpm installs can only be replaced by a signed package of the same type. Without one the
+/// updater would fetch the AppImage and fail.
+fn is_installable(package: Option<&str>, download_path: &str) -> bool {
+  package.is_none_or(|ext| download_path.to_ascii_lowercase().ends_with(&format!(".{ext}")))
+}
+
+/// Package type of this install, if the system package manager owns it.
 #[cfg(target_os = "linux")]
-fn manual_update_reason(update: &tauri_plugin_updater::Update, interactive: bool) -> Option<&'static str> {
+fn installed_package() -> Option<&'static str> {
   use tauri::utils::{config::BundleType, platform::bundle_type};
-  let ext = match bundle_type() {
-    Some(BundleType::Deb) => ".deb",
-    Some(BundleType::Rpm) => ".rpm",
-    _ => return None,
-  };
-  if !update.download_url.path().to_ascii_lowercase().ends_with(ext) {
-    return Some("package");
+  match bundle_type() {
+    Some(BundleType::Deb) => Some("deb"),
+    Some(BundleType::Rpm) => Some("rpm"),
+    _ => None,
   }
-  // Never pop a password prompt from the quiet startup check.
-  if !interactive {
-    return Some("confirm");
-  }
-  None
 }
 
 #[cfg(not(target_os = "linux"))]
-fn manual_update_reason(_update: &tauri_plugin_updater::Update, _interactive: bool) -> Option<&'static str> {
+fn installed_package() -> Option<&'static str> {
   None
 }
 
+async fn fetch_update(app: &tauri::AppHandle) -> Result<Option<Update>, String> {
+  let updater = app.updater().map_err(|e| e.to_string())?;
+  updater.check().await.map_err(|e| e.to_string())
+}
+
 fn spawn_update_check(app: &tauri::AppHandle, interactive: bool) {
-  let handle = app.clone();
+  let app = app.clone();
   tauri::async_runtime::spawn(async move {
-    run_update_check(handle, interactive).await;
+    let outcome = fetch_update(&app).await.map(|found| found.as_ref().map(UpdateOffer::new));
+    if let Some(report) = check_report(outcome, interactive) {
+      emit_update_event(&app, report);
+    }
   });
+}
+
+/// Only the native menu event can authorize an install and restart.
+fn spawn_update_install(app: &tauri::AppHandle) {
+  static INSTALLING: AtomicBool = AtomicBool::new(false);
+  if INSTALLING.swap(true, Ordering::SeqCst) {
+    return;
+  }
+  let app = app.clone();
+  tauri::async_runtime::spawn(async move {
+    let report = run_update_install(&app).await.unwrap_or_else(|message| error_report(&message));
+    emit_update_event(&app, report);
+    INSTALLING.store(false, Ordering::SeqCst);
+  });
+}
+
+/// Restarts on success, so it only returns when nothing was installed.
+async fn run_update_install(app: &tauri::AppHandle) -> Result<serde_json::Value, String> {
+  let Some(update) = fetch_update(app).await? else {
+    return Ok(serde_json::json!({ "status": "upToDate" }));
+  };
+  let offer = UpdateOffer::new(&update);
+  if !offer.installable {
+    return Ok(offer.report());
+  }
+  emit_update_event(
+    app,
+    serde_json::json!({ "status": "downloading", "version": offer.version }),
+  );
+  update
+    .download_and_install(|_, _| {}, || {})
+    .await
+    .map_err(|e| e.to_string())?;
+  emit_update_event(
+    app,
+    serde_json::json!({ "status": "installed", "version": offer.version }),
+  );
+  app.restart()
 }
 
 #[tauri::command]
@@ -286,15 +312,27 @@ fn save_server(
 }
 
 #[tauri::command]
-fn clear_server(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-  let _ = state;
+fn clear_server(app: tauri::AppHandle) -> Result<(), String> {
   clear_server_internal(&app)
 }
 
 #[tauri::command]
-fn check_for_updates(app: tauri::AppHandle) -> Result<(), String> {
+fn check_for_updates(app: tauri::AppHandle) {
   spawn_update_check(&app, true);
-  Ok(())
+}
+
+// Both the WebView and the fallback URL scheme can request confirmation.
+// A remote page must never be able to confirm the restart on its own.
+struct InstallMenu(tauri::menu::Menu<tauri::Wry>);
+
+#[tauri::command]
+fn install_update(app: tauri::AppHandle) {
+  if let Some(window) = app.get_webview_window("main") {
+    let menu = app.state::<InstallMenu>();
+    if let Err(error) = window.popup_menu(&menu.0) {
+      emit_update_event(&app, error_report(&error.to_string()));
+    }
+  }
 }
 
 #[tauri::command]
@@ -480,6 +518,7 @@ pub fn run() {
       save_server,
       clear_server,
       check_for_updates,
+      install_update,
       desktop_minimize,
       desktop_toggle_maximize,
       desktop_close,
@@ -491,6 +530,11 @@ pub fn run() {
       // Native menu remains available when WebView error pages break IPC Origin checks.
       let menu = build_menu(&handle)?;
       app.set_menu(menu)?;
+      let confirmation = MenuBuilder::new(&handle)
+        .text("cancel_install", "Cancel")
+        .text("confirm_install", "Install update and restart Proxora")
+        .build()?;
+      app.manage(InstallMenu(confirmation));
 
       let prefs = app.state::<AppState>().prefs.lock().expect("prefs lock").clone();
 
@@ -562,16 +606,17 @@ pub fn run() {
               return true;
             }
             let state = handle.state::<AppState>();
-            let server = state.prefs.lock().expect("prefs lock").server_url.clone();
-            let Some(server) = server else {
-              return is_setup_url(&url);
+            let mut prefs = state.prefs.lock().expect("prefs lock");
+            let Some(server) = prefs.server_url.as_deref() else {
+              return false;
             };
-            if same_origin(&url, &server) {
-              let mut prefs = state.prefs.lock().expect("prefs lock");
-              prefs.last_page_url = Some(url);
-              let _ = prefs::save(&prefs);
+            if same_origin(&url, server) {
+              if prefs::remember_page(&mut prefs, &url) {
+                let _ = prefs::save(&prefs);
+              }
               return true;
             }
+            drop(prefs);
             let _ = handle.opener().open_url(url, None::<&str>);
             false
           }
@@ -588,7 +633,7 @@ pub fn run() {
       attach_load_failed_hook(&window);
       apply_tls_policy(&handle, prefs.allow_insecure_tls);
 
-      // Quiet background check a few seconds after launch.
+      // Quiet background check a few seconds after launch. It reports a new version, nothing more.
       let update_handle = handle.clone();
       std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(4));
@@ -606,6 +651,7 @@ pub fn run() {
       "change_server" => {
         let _ = clear_server_internal(app);
       }
+      "confirm_install" => spawn_update_install(app),
       "check_updates" => {
         spawn_update_check(app, true);
       }
@@ -632,5 +678,42 @@ mod tests {
     let ua = format!("{BASE_UA} ProxoraDesktop/{}", env!("CARGO_PKG_VERSION"));
     assert!(ua.starts_with("Mozilla/5.0 ("));
     assert!(ua.ends_with(&format!("ProxoraDesktop/{}", env!("CARGO_PKG_VERSION"))));
+  }
+
+  fn offer(package: Option<&'static str>, installable: bool) -> UpdateOffer {
+    UpdateOffer { version: "9.9.9".into(), package, installable }
+  }
+
+  fn status(report: Option<serde_json::Value>) -> Option<String> {
+    report.map(|r| r["status"].as_str().unwrap().to_string())
+  }
+
+  #[test]
+  fn quiet_check_only_speaks_up_for_a_new_version() {
+    assert_eq!(check_report(Ok(None), false), None);
+    assert_eq!(check_report(Err("offline".into()), false), None);
+    let report = check_report(Ok(Some(offer(None, true))), false).unwrap();
+    assert_eq!(report["status"], "available");
+    assert_eq!(report["version"], "9.9.9");
+  }
+
+  #[test]
+  fn requested_check_always_answers() {
+    assert_eq!(status(check_report(Ok(None), true)).as_deref(), Some("upToDate"));
+    assert_eq!(status(check_report(Ok(Some(offer(None, true))), true)).as_deref(), Some("available"));
+    let failed = check_report(Err("offline".into()), true).unwrap();
+    assert_eq!(failed["status"], "error");
+    assert_eq!(failed["message"], "offline");
+  }
+
+  #[test]
+  fn package_installs_need_a_package_of_the_same_type() {
+    assert!(is_installable(None, "/v9/Proxora_9.9.9_amd64.AppImage"));
+    assert!(is_installable(Some("deb"), "/v9/Proxora_9.9.9_amd64.DEB"));
+    assert!(!is_installable(Some("deb"), "/v9/Proxora_9.9.9_amd64.AppImage"));
+    assert!(!is_installable(Some("rpm"), "/v9/Proxora_9.9.9_amd64.deb"));
+    let report = check_report(Ok(Some(offer(Some("deb"), false))), false).unwrap();
+    assert_eq!(report["status"], "manual");
+    assert_eq!(report["package"], "deb");
   }
 }

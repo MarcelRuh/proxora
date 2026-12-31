@@ -8,6 +8,7 @@ fn main() {
         "save_server",
         "clear_server",
         "check_for_updates",
+        "install_update",
         "desktop_minimize",
         "desktop_toggle_maximize",
         "desktop_close",

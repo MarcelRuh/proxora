@@ -4,6 +4,24 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Show database backup and restore checks, update status and catalog availability on the dashboard. Report backup failures, overdue checks and recovery through existing notifications.
+- Restore daily PostgreSQL archives in a disposable local cluster before retention. Check a fresh backup before pending schema migrations on existing databases. Allow space for both copies and recreate the app and backup services when upgrading.
+- Search the audit log by action, user, target, IP or host. Filter by outcome and load older results.
+
+### Fixed
+
+- Withhold static IP suggestions and reject unverified addresses while inventory on an overlapping host is incomplete. Unknown host subnets are treated as overlapping. Retry conflicts without resubmitting the guest.
+- Show the last valid Community Scripts catalog during refresh, recover quickly from slow sources, reject incomplete API pages and back off after failures.
+- Name the four console controls for screen readers. Avoid reopening desktop login, API and download URLs. Require native user confirmation to install a desktop update and restart.
+
+### Maintenance
+
+- Update Next.js, Prisma and affected npm dependencies. Pin two transitive packages for Prisma 6.19.3 and recheck the overrides on Prisma upgrades.
+- Run Chromium smoke tests and Rust checks in CI. Check release files, checksums, desktop signatures and updater mappings before publishing.
+- Remove unused helpers and the redundant guest start path. Share desktop build steps across platforms and limit signing credentials to release builds.
+
 ## [2.7.10] – 2026-12-25
 
 ### Upgrade note

@@ -7,9 +7,52 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # Fast checks that would otherwise stop a release only after all packages are built.
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Compare versions
+        id: version
+        env:
+          RELEASE: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          version="$(jq -er .version package.json)"
+          tauri="$(jq -er .version desktop/src-tauri/tauri.conf.json)"
+          cargo="$(sed -n 's/^version = "\(.*\)"$/\1/p' desktop/src-tauri/Cargo.toml | head -n 1)"
+          if [ "$tauri" != "$version" ] || [ "$cargo" != "$version" ]; then
+            echo "::error::Versions differ: package.json $version, tauri.conf.json $tauri, Cargo.toml $cargo"
+            exit 1
+          fi
+          if [ "$RELEASE" = true ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
+      - name: Test release scripts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq minisign
+          python3 -m unittest discover -s tests -p 'test_*.py'
+
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       DATABASE_URL: postgresql://proxora:proxora@localhost:5432/proxora?schema=public
       ENCRYPTION_KEY: ci-encryption-key-must-be-32-chars!!
@@ -17,6 +60,8 @@ jobs:
       APP_URL: http://localhost:3000
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Shell syntax
         run: |
           for script in scripts/*.sh docker/*.sh docker/wireguard/*.sh; do
@@ -27,7 +72,8 @@ jobs:
           done
       - name: Validate updater scripts and Compose files
         run: |
-          shellcheck scripts/self-update-apply.sh scripts/update-watcher.sh scripts/postgres-backup-smoke.sh
+          shellcheck scripts/self-update-apply.sh scripts/update-watcher.sh scripts/postgres-backup-smoke.sh scripts/desktop-updater-smoke.sh \
+            scripts/db-backup.sh scripts/verify-daily.sh docker/entrypoint.sh
           if [ ! -e .env ]; then
             cp .env.example .env
             trap 'rm -f .env' EXIT
@@ -42,399 +88,265 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
+      - name: Browser smoke tests
+        run: CHROME_PATH="$(command -v google-chrome)" npm run test:browser
       - name: Production build
         run: npm run build
 
   android:
+    needs: prepare
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    timeout-minutes: 30
+    env:
+      RELEASE: ${{ needs.prepare.outputs.release }}
+      VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 17
       - name: Accept Android SDK licenses
         run: |
-          sdkmanager="$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager "$ANDROID_SDK_ROOT"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1 || true)"
-          if [ -n "$sdkmanager" ]; then
-            yes | "$sdkmanager" --licenses >/dev/null || true
-          fi
-      - uses: gradle/actions/setup-gradle@v5
+          for sdkmanager in "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager "$ANDROID_SDK_ROOT"/cmdline-tools/*/bin/sdkmanager; do
+            if [ -x "$sdkmanager" ]; then
+              yes | "$sdkmanager" --licenses >/dev/null || true
+              break
+            fi
+          done
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
         with:
           gradle-version: "8.11.1"
+          cache-disabled: ${{ needs.prepare.outputs.release == 'true' }}
+      # Only tags use the release keystore. Other builds use the debug signature.
       - name: Decode release keystore
-        id: keystore
+        if: needs.prepare.outputs.release == 'true'
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/proxora-release.jks
             echo "PROXORA_KEYSTORE_FILE=${GITHUB_WORKSPACE}/android/proxora-release.jks" >> "$GITHUB_ENV"
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            echo "Tagged releases require ANDROID_KEYSTORE_BASE64" >&2
+          elif [ "$RELEASE" = true ]; then
+            echo "::error::Tagged releases require ANDROID_KEYSTORE_BASE64"
             exit 1
-          else
-            echo "present=false" >> "$GITHUB_OUTPUT"
           fi
-      - run: gradle :app:assembleRelease --stacktrace
+      - name: Assemble Android APK
+        run: |
+          if [ "$RELEASE" = true ]; then
+            : "${PROXORA_KEYSTORE_PASSWORD:?missing keystore password}"
+            : "${PROXORA_KEY_ALIAS:?missing signing alias}"
+            : "${PROXORA_KEY_PASSWORD:?missing signing password}"
+          fi
+          gradle :app:assembleRelease --stacktrace
         working-directory: android
         env:
-          PROXORA_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          PROXORA_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          PROXORA_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          PROXORA_KEYSTORE_PASSWORD: ${{ needs.prepare.outputs.release == 'true' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          PROXORA_KEY_ALIAS: ${{ needs.prepare.outputs.release == 'true' && secrets.ANDROID_KEY_ALIAS || '' }}
+          PROXORA_KEY_PASSWORD: ${{ needs.prepare.outputs.release == 'true' && secrets.ANDROID_KEY_PASSWORD || '' }}
+      - name: Name the APK like the release file
+        run: cp android/app/build/outputs/apk/release/*.apk "proxora-${VERSION}.apk"
       - uses: actions/upload-artifact@v7
         with:
           name: proxora-android
-          path: android/app/build/outputs/apk/release/*.apk
-      - name: Upload APK to GitHub release
-        if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/v') && steps.keystore.outputs.present == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          ver="$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')"
-          tag="v${ver}"
-          python3 scripts/release-notes.py "$ver" > /tmp/proxora-release-notes.md
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "$tag" --notes-file /tmp/proxora-release-notes.md
-          fi
-          cp android/app/build/outputs/apk/release/app-release.apk "proxora-${ver}.apk"
-          gh release upload "$tag" "proxora-${ver}.apk" --clobber
+          path: proxora-*.apk
+          if-no-files-found: error
+          retention-days: 14
 
-  desktop-linux:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
+  # Linux on every run; Windows and macOS for releases and runs started by hand.
+  desktop:
+    name: desktop-${{ matrix.name }}
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        name: ${{ fromJSON((needs.prepare.outputs.release == 'true' || github.event_name == 'workflow_dispatch') && '["linux","windows","macos"]' || '["linux"]') }}
+    # A macOS rerun can use a separate runner pool if the default queue has no capacity.
+    # Both macOS runners build and sign the same universal bundle.
+    runs-on: ${{ matrix.name == 'linux' && 'ubuntu-latest' || matrix.name == 'windows' && 'windows-latest' || github.run_attempt == '2' && 'macos-15-intel' || 'macos-latest' }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      NAME: ${{ matrix.name }}
+      TARGET: ${{ matrix.name == 'macos' && 'universal-apple-darwin' || '' }}
+      RELEASE: ${{ needs.prepare.outputs.release }}
+      VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy --no-self-update
+          rustup default stable
+          if [ "$NAME" = macos ]; then
+            rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          fi
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: desktop/package-lock.json
       - name: Install WebKitGTK deps
+        if: matrix.name == 'linux'
         run: |
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
             libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
             librsvg2-dev patchelf libssl-dev
-      - name: Disable updater artifacts off tags
-        if: ${{ github.event_name == 'pull_request' || !startsWith(github.ref, 'refs/tags/v') }}
-        working-directory: desktop
+      # Releases are built from scratch, never from a cache another run has written.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: needs.prepare.outputs.release != 'true'
+        with:
+          workspaces: desktop/src-tauri
+      - name: Rust lint and tests
+        if: matrix.name == 'linux'
+        working-directory: desktop/src-tauri
         run: |
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          path = Path("src-tauri/tauri.conf.json")
-          conf = json.loads(path.read_text())
-          conf["bundle"]["createUpdaterArtifacts"] = False
-          path.write_text(json.dumps(conf, indent=2) + "\n")
-          PY
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+      - run: npm ci
+        working-directory: desktop
       - name: Build desktop client
         working-directory: desktop
         env:
-          NODE_ENV: development
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ needs.prepare.outputs.release == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ needs.prepare.outputs.release == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: |
-          npm ci
-          npm run build
-      - uses: actions/upload-artifact@v7
-        with:
-          name: proxora-desktop-linux
-          path: |
-            desktop/src-tauri/target/release/bundle/appimage/*.AppImage
-            desktop/src-tauri/target/release/bundle/appimage/*.sig
-            desktop/src-tauri/target/release/bundle/deb/*.deb
-            desktop/src-tauri/target/release/bundle/deb/*.sig
-            desktop/src-tauri/target/release/bundle/rpm/*.rpm
-            desktop/src-tauri/target/release/bundle/rpm/*.sig
-      - name: Upload desktop packages to GitHub release
-        if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          ver="$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')"
-          tag="v${ver}"
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            python3 scripts/release-notes.py "$ver" > /tmp/proxora-release-notes.md
-            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "$tag" --notes-file /tmp/proxora-release-notes.md
+          args=()
+          if [ -n "$TARGET" ]; then
+            args+=(--target "$TARGET")
           fi
-          shopt -s nullglob
-          files=(
-            desktop/src-tauri/target/release/bundle/appimage/*.AppImage
-            desktop/src-tauri/target/release/bundle/appimage/*.sig
-            desktop/src-tauri/target/release/bundle/deb/*.deb
-            desktop/src-tauri/target/release/bundle/deb/*.sig
-            desktop/src-tauri/target/release/bundle/rpm/*.rpm
-            desktop/src-tauri/target/release/bundle/rpm/*.sig
-          )
-          gh release upload "$tag" "${files[@]}" --clobber
-
-  desktop-windows:
-    runs-on: windows-latest
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: desktop/package-lock.json
-      - name: Disable updater artifacts off tags
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-        working-directory: desktop
-        shell: bash
-        env:
-          PYTHONUTF8: "1"
-        run: |
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          path = Path("src-tauri/tauri.conf.json")
-          conf = json.loads(path.read_text())
-          conf["bundle"]["createUpdaterArtifacts"] = False
-          path.write_text(json.dumps(conf, indent=2) + "\n")
-          PY
-      - name: Build desktop client
-        working-directory: desktop
-        shell: bash
-        env:
-          NODE_ENV: development
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          npm ci
-          npm run build
-      - uses: actions/upload-artifact@v7
-        with:
-          name: proxora-desktop-windows
-          path: |
-            desktop/src-tauri/target/release/bundle/msi/*.msi
-            desktop/src-tauri/target/release/bundle/msi/*.sig
-            desktop/src-tauri/target/release/bundle/nsis/*.exe
-            desktop/src-tauri/target/release/bundle/nsis/*.sig
-      - name: Upload Windows packages to GitHub release
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PYTHONUTF8: "1"
-        run: |
-          ver="$(python3 -c 'import json; print(json.load(open("package.json", encoding="utf-8"))["version"])')"
-          tag="v${ver}"
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            python3 scripts/release-notes.py "$ver" > /tmp/proxora-release-notes.md
-            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "$tag" --notes-file /tmp/proxora-release-notes.md
+          # Updater archives and signatures need the signing key, which only releases get.
+          if [ "$RELEASE" != true ]; then
+            args+=(--config src-tauri/tauri.unsigned.json)
           fi
-          shopt -s nullglob
-          files=(
-            desktop/src-tauri/target/release/bundle/msi/*.msi
-            desktop/src-tauri/target/release/bundle/msi/*.sig
-            desktop/src-tauri/target/release/bundle/nsis/*.exe
-            desktop/src-tauri/target/release/bundle/nsis/*.sig
-          )
-          if [ ${#files[@]} -eq 0 ]; then
-            echo "No Windows bundles found" >&2
-            exit 1
-          fi
-          gh release upload "$tag" "${files[@]}" --clobber
-
-  desktop-macos:
-    # A rerun can use a separate runner pool if the default queue has no capacity.
-    # Both runners build and sign the same universal bundle.
-    runs-on: ${{ github.run_attempt == '2' && 'macos-15-intel' || 'macos-latest' }}
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: desktop/package-lock.json
-      - name: Disable updater artifacts off tags
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-        working-directory: desktop
-        run: |
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          path = Path("src-tauri/tauri.conf.json")
-          conf = json.loads(path.read_text())
-          conf["bundle"]["createUpdaterArtifacts"] = False
-          path.write_text(json.dumps(conf, indent=2) + "\n")
-          PY
-      - name: Build desktop client (universal)
-        working-directory: desktop
-        env:
-          NODE_ENV: development
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          npm ci
-          npm run build -- --target universal-apple-darwin
-      - name: Collect macOS bundles
-        run: |
-          ver="$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')"
-          bundle="desktop/src-tauri/target/universal-apple-darwin/release/bundle"
-          mkdir -p dist-macos
-          cp "$bundle"/dmg/*.dmg "dist-macos/Proxora_${ver}_universal.dmg"
-          # The updater archive is built only on tags; off tags pack the .app ourselves.
-          if [ -f "$bundle/macos/Proxora.app.tar.gz" ]; then
-            cp "$bundle/macos/Proxora.app.tar.gz" "dist-macos/Proxora_${ver}_universal.app.tar.gz"
-            cp "$bundle/macos/Proxora.app.tar.gz.sig" "dist-macos/Proxora_${ver}_universal.app.tar.gz.sig"
-          else
-            tar -czf "dist-macos/Proxora_${ver}_universal.app.tar.gz" -C "$bundle/macos" Proxora.app
-          fi
-          ls -la dist-macos
+          npm run build -- "${args[@]}"
       - name: Verify universal binary
+        if: matrix.name == 'macos'
         run: |
-          app="desktop/src-tauri/target/universal-apple-darwin/release/bundle/macos/Proxora.app"
+          app="desktop/src-tauri/target/$TARGET/release/bundle/macos/Proxora.app"
           bin="$(find "$app/Contents/MacOS" -type f -perm -u+x | head -1)"
           lipo -info "$bin"
           lipo -info "$bin" | grep -q x86_64
           lipo -info "$bin" | grep -q arm64
           codesign --verify --deep --verbose=2 "$app"
+      # cp fails when a package or, for releases, its signature is missing.
+      - name: Collect packages
+        run: |
+          bundle="desktop/src-tauri/target/${TARGET:+$TARGET/}release/bundle"
+          mkdir dist
+          case "$NAME" in
+            linux) files=("$bundle"/appimage/*.AppImage "$bundle"/deb/*.deb "$bundle"/rpm/*.rpm) ;;
+            windows) files=("$bundle"/msi/*.msi "$bundle"/nsis/*.exe) ;;
+            macos)
+              cp "$bundle"/dmg/*.dmg "dist/Proxora_${VERSION}_universal.dmg"
+              files=("$bundle/macos/Proxora_${VERSION}_universal.app.tar.gz")
+              if [ "$RELEASE" = true ]; then
+                mv "$bundle/macos/Proxora.app.tar.gz" "${files[0]}"
+                mv "$bundle/macos/Proxora.app.tar.gz.sig" "${files[0]}.sig"
+              else
+                tar -czf "${files[0]}" -C "$bundle/macos" Proxora.app
+              fi
+              ;;
+          esac
+          cp "${files[@]}" dist/
+          if [ "$RELEASE" = true ]; then
+            cp "${files[@]/%/.sig}" dist/
+          fi
+          ls -l dist
       - uses: actions/upload-artifact@v7
         with:
-          name: proxora-desktop-macos
-          path: dist-macos/*
-      - name: Upload macOS packages to GitHub release
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          ver="$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')"
-          tag="v${ver}"
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            python3 scripts/release-notes.py "$ver" > /tmp/proxora-release-notes.md
-            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "$tag" --notes-file /tmp/proxora-release-notes.md
-          fi
-          test -f "dist-macos/Proxora_${ver}_universal.app.tar.gz.sig"
-          gh release upload "$tag" dist-macos/* --clobber
-
-  desktop-updater-manifest:
-    runs-on: ubuntu-latest
-    needs: [desktop-linux, desktop-windows, desktop-macos]
-    if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/v')
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-      - name: Publish latest.json for Tauri updater
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          ver="$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')"
-          tag="v${ver}"
-          # Wait briefly for asset uploads to settle across jobs.
-          for attempt in 1 2 3 4 5 6; do
-            names="$(gh release view "$tag" --json assets --jq '.assets[].name')"
-            missing=()
-            for suffix in amd64.AppImage x64-setup.exe universal.app.tar.gz; do
-              bundle="Proxora_${ver}_${suffix}"
-              for asset in "$bundle" "$bundle.sig"; do
-                grep -Fxq "$asset" <<< "$names" || missing+=("$asset")
-              done
-            done
-            if (( ${#missing[@]} == 0 )); then break; fi
-            if (( attempt == 6 )); then
-              echo "::error::Missing updater assets: ${missing[*]}"
-              exit 1
-            fi
-            sleep 10
-          done
-          python3 scripts/desktop-latest-json.py "$tag" --out /tmp/latest.json
-          gh release upload "$tag" /tmp/latest.json --clobber
-      - name: Desktop updater smoke
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          ver="$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')"
-          bash scripts/desktop-updater-smoke.sh "v${ver}"
+          name: proxora-desktop-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
 
   docker:
-    runs-on: ubuntu-latest
-    needs: check
+    needs: [prepare, check]
     if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
-      contents: write
+      contents: read
       packages: write
+    env:
+      IMAGE: marcelruh/proxora
+      VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v4
-      - name: Image version
-        id: ver
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            echo "tag=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag=ci" >> "$GITHUB_OUTPUT"
-          fi
-      - uses: docker/login-action@v4
-        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        if: needs.prepare.outputs.release == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v7
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
-          push: ${{ startsWith(github.ref, 'refs/tags/v') }}
-          tags: ghcr.io/marcelruh/proxora:${{ steps.ver.outputs.tag }}
-      - name: Make image public
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          push: ${{ needs.prepare.outputs.release == 'true' }}
+          tags: ghcr.io/${{ env.IMAGE }}:${{ needs.prepare.outputs.release == 'true' && env.VERSION || 'ci' }}
+      - name: Check that anyone can pull the image
+        if: needs.prepare.outputs.release == 'true'
         run: |
-          gh api --method PUT -H "Accept: application/vnd.github+json" \
-            "/user/packages/container/proxora/visibility" -f visibility=public || true
-      - name: Verify GHCR tag is pullable
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          ver="${{ steps.ver.outputs.tag }}"
-          docker pull "ghcr.io/marcelruh/proxora:${ver}"
-
-  release-publish:
-    runs-on: ubuntu-latest
-    needs: [docker, android, desktop-updater-manifest]
-    if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/v')
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-      - name: Publish GitHub release only after GHCR image exists
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          ver="$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')"
-          tag="v${ver}"
-          # Confirm the container tag is live (anonymous GHCR token).
-          token="$(curl -fsS "https://ghcr.io/token?service=ghcr.io&scope=repository:marcelruh/proxora:pull" | python3 -c 'import sys,json; print(json.load(sys.stdin)["token"])')"
-          code="$(curl -sS -o /dev/null -w '%{http_code}' \
+          token="$(curl -fsS "https://ghcr.io/token?service=ghcr.io&scope=repository:${IMAGE}:pull" | jq -er .token)"
+          curl -fsS -o /dev/null \
             -H "Authorization: Bearer ${token}" \
             -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
-            "https://ghcr.io/v2/marcelruh/proxora/manifests/${ver}")"
-          if [[ "$code" != "200" ]]; then
-            echo "GHCR manifest for ${ver} returned HTTP ${code}" >&2
-            exit 1
+            "https://ghcr.io/v2/${IMAGE}/manifests/${VERSION}"
+
+  # The only job that may write to the repository. Everything is checked while the release is a draft.
+  release-publish:
+    needs: [prepare, check, android, desktop, docker]
+    if: needs.prepare.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install minisign
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq minisign
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: proxora-{android,desktop-*}
+          path: dist
+          merge-multiple: true
+      - name: Write latest.json and check all files
+        run: |
+          python3 scripts/release-notes.py "$VERSION" > notes.md
+          python3 scripts/desktop-latest-json.py "$TAG" --dir dist --notes-file notes.md
+          python3 scripts/verify-release.py "$TAG" --dir dist --local
+      - name: Upload, check and publish
+        run: |
+          # Unlike "release view", the list tells a missing release from a failed request.
+          draft="$(gh release list --limit 100 --json tagName,isDraft --jq ".[] | select(.tagName == \"$TAG\") | .isDraft")"
+          if [ -z "$draft" ]; then
+            gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes-file notes.md
+            draft=true
           fi
-          # Assets were uploaded to a draft; publish now so /releases/latest and self-update see it.
-          if gh release view "$tag" --json isDraft --jq .isDraft | grep -q true; then
-            gh release edit "$tag" --draft=false
-            echo "Published ${tag}"
+          if [ "$draft" = true ]; then
+            gh release upload "$TAG" dist/* --clobber
+            python3 scripts/verify-release.py "$TAG" --dir dist
+            gh release edit "$TAG" --draft=false
           else
-            echo "${tag} already published"
+            echo "$TAG is already published; its files stay as they are."
+            python3 scripts/verify-release.py "$TAG"
           fi
-          bash scripts/desktop-updater-smoke.sh "$tag"
+      - name: Check the update as a client sees it
+        run: scripts/desktop-updater-smoke.sh "$TAG"
