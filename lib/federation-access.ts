@@ -9,10 +9,6 @@ export type FederationExtra = {
 
 const RANK: Record<ShareLevel, number> = { view: 1, control: 2, create: 3 };
 
-export function shareRank(level: ShareLevel): number {
-  return RANK[level];
-}
-
 export function shareAllows(granted: ShareLevel, needed: ShareLevel | "deny"): boolean {
   if (needed === "deny") return false;
   return RANK[granted] >= RANK[needed];

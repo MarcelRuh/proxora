@@ -47,6 +47,7 @@ services:
       PROXORA_BRANCH: ${PROXORA_BRANCH:-main}
       PROXORA_UPDATE_SIGNAL_DIR: /update-signal
       PROXORA_CACHE_DIR: /var/lib/proxora
+      BACKUP_STATUS_DIR: /backup-status
       WG_CONFIG_DIR: /wireguard
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       PROXORA_TELEMETRY: ${PROXORA_TELEMETRY:-1}
@@ -54,6 +55,8 @@ services:
       - proxora_update_signal:/update-signal
       - proxora_wireguard:/wireguard
       - proxora_data:/var/lib/proxora
+      - proxora_backup_status:/backup-status:ro
+      - proxora_pre_migration:/pre-migration
     cap_add:
       - NET_ADMIN
     device_cgroup_rules:
@@ -122,12 +125,22 @@ services:
       PGPASSWORD: ${POSTGRES_PASSWORD:-proxora}
       PGDATABASE: ${POSTGRES_DB:-proxora}
       TZ: ${TZ:-UTC}
+      BACKUP_STATUS_DIR: /backup-status
       BACKUP_HOUR: ${BACKUP_HOUR:-3}
       BACKUP_KEEP: ${BACKUP_KEEP:-7}
     volumes:
       - proxora_backups:/backups
+      - proxora_backup_status:/backup-status
       - ./scripts:/proxora-scripts:ro
     entrypoint: ["sh", "/proxora-scripts/db-backup.sh"]
+    healthcheck:
+      test: ["CMD", "sh", "/proxora-scripts/db-backup.sh", "--health"]
+      interval: 5m
+      timeout: 10s
+      retries: 2
+      start_period: 15m
+    # Start the disposable validation cluster as the unprivileged postgres user.
+    cap_add: [SETUID, SETGID]
     cap_drop:
       - ALL
     security_opt:
@@ -138,6 +151,8 @@ services:
     logging: *default-logging
 
 volumes:
+  proxora_backup_status:
+  proxora_pre_migration:
   postgres_data:
   proxora_update_signal:
     name: proxora_update_signal

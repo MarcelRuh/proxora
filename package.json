@@ -14,12 +14,13 @@
     "dev:web": "next dev --turbopack",
     "dev:ws": "tsx server/ws/standalone.ts",
     "build": "prisma generate && next build && npm run build:server && npm run build:seed",
-    "build:server": "esbuild server/index.ts --bundle --platform=node --format=cjs --packages=external --outfile=dist/server.cjs --tsconfig=tsconfig.json",
+    "build:server": "esbuild server=server/index.ts pre-migrate=server/pre-migrate.ts --bundle --platform=node --format=cjs --packages=external --outdir=dist --out-extension:.js=.cjs --tsconfig=tsconfig.json",
     "build:seed": "esbuild prisma/seed.ts --bundle --platform=node --format=cjs --packages=external --outfile=dist/seed.cjs --tsconfig=tsconfig.json",
     "start": "node dist/server.cjs",
     "lint": "eslint . --max-warnings=0",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:browser": "node scripts/browser-smoke.mjs",
     "test:watch": "vitest",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
@@ -29,7 +30,7 @@
   },
   "dependencies": {
     "@novnc/novnc": "^1.6.0",
-    "@prisma/client": "^6.19.0",
+    "@prisma/client": "^6.19.3",
     "@radix-ui/react-dialog": "^1.1.23",
     "@radix-ui/react-slot": "^1.3.3",
     "@tanstack/react-query": "^5.102.6",
@@ -39,10 +40,10 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^1.34.0",
-    "next": "16.3.3",
+    "next": "16.5.3",
     "next-themes": "^0.4.6",
     "pino": "^10.3.1",
-    "prisma": "^6.19.0",
+    "prisma": "^6.19.3",
     "qrcode": "^1.5.4",
     "react": "19.2.8",
     "react-dom": "19.2.8",
@@ -66,15 +67,23 @@
     "@types/react-dom": "^19",
     "@types/ssh2": "^1.15.6",
     "@types/ws": "^8.18.1",
+    "axe-core": "4.13.0",
     "concurrently": "^10.0.5",
     "dotenv": "16.6.1",
     "esbuild": "^0.28.2",
     "eslint": "^9",
-    "eslint-config-next": "16.3.3",
+    "eslint-config-next": "16.5.3",
     "pino-pretty": "^13.1.3",
+    "playwright-core": "1.66.1",
     "tailwindcss": "^4",
     "tsx": "^4.23.12",
     "typescript": "^5",
     "vitest": "^4.1.11"
+  },
+  "overrides": {
+    "@prisma/config@6.19.3": {
+      "deepmerge-ts": "8.0.0",
+      "effect": "3.22.6"
+    }
   }
 }

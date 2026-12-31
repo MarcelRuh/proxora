@@ -1,8 +1,6 @@
 import { APP_VERSION, DEFAULT_GITHUB_REPO } from "@/lib/version";
 
 export const USAGE_RELEASE_TAG = "stats";
-export const USAGE_ASSET_INSTALL = "install";
-export const USAGE_ASSET_LIVE = "live";
 export const USAGE_PING_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 export const USAGE_LIVE_PING_SETTING_KEY = "telemetry.livePing";
 

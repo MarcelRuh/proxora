@@ -60,3 +60,4 @@ android/proxora-release.jks
 *.keystore
 *.jks
 .impeccable/
+__pycache__/

@@ -91,7 +91,7 @@ export default function CreateVmPage() {
     ? { ...draft, hostId: creatable[0].id }
     : draft;
   const virtioDoneRef = useRef(false);
-  const { data: options, noSuggestion, error, identityUnavailable } = useCreateOptions(form.hostId, "dhcp", form.node);
+  const { data: options, noSuggestion, error, recheckConflict, identityUnavailable } = useCreateOptions(form.hostId, "dhcp", form.node);
   const windowsSelected = Boolean(form.iso && isWindowsIso(form.iso));
   const { data: virtioRec } = useQuery({
     queryKey: ["virtio-recommended", form.hostId],
@@ -201,6 +201,7 @@ export default function CreateVmPage() {
       });
     },
     onError: (e: Error) => {
+      recheckConflict(e);
       setProgressError(e.message);
       setProgress("error");
     },

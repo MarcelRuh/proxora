@@ -26,7 +26,10 @@ fi
 echo "Generating Prisma client…"
 $PRISMA generate
 
-echo "Waiting for database and applying migrations…"
+echo "Checking for pending migrations…"
+node dist/pre-migrate.cjs
+
+echo "Applying migrations…"
 i=0
 while [ "$i" -lt 30 ]; do
   if $PRISMA migrate deploy; then

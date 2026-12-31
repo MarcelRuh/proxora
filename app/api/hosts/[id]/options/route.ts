@@ -21,14 +21,12 @@ export const GET = apiRoute(["vm.create", "lxc.create", "vm.clone", "lxc.clone"]
     const identity = await loadCreateIdentity(target, networks, true);
     return json({
       nodes: [],
-      nextid: identity.nextid,
+      ...identity,
       storage: [],
       isos: [],
       templates: [],
       bridges: [],
       networks,
-      usedIps: identity.usedIps,
-      usedVmids: identity.usedVmids,
     });
   }
 

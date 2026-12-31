@@ -55,7 +55,8 @@ COPY --from=pgtools /usr/lib/postgresql/16/bin/pg_dump /usr/local/bin/pg_dump
 RUN apt-get update && apt-get install -y --no-install-recommends \
       openssl libssl3 ca-certificates wget libpq5 liblz4-1 libzstd1 zlib1g \
   && rm -rf /var/lib/apt/lists/* /root/.cache
-RUN LD_BIND_NOW=1 pg_dump --version | grep -Eq 'PostgreSQL[)] 16[.]'
+COPY --from=pgtools /usr/lib/postgresql/16/bin/pg_restore /usr/local/bin/pg_restore
+RUN LD_BIND_NOW=1 pg_restore --version && LD_BIND_NOW=1 pg_dump --version | grep -Eq 'PostgreSQL[)] 16[.]'
 
 FROM runtime-base AS runner
 # Reuse pruned production node_modules from the builder (avoid a second npm ci).

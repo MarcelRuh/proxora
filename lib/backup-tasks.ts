@@ -46,21 +46,12 @@ export function failedTaskKind(task: BackupTaskLike): "backup" | "guest" | null 
   return null;
 }
 
-export function isVzdumpTask(task: BackupTaskLike): boolean {
-  return task.type === "vzdump";
-}
-
 export function isFailedBackupTask(task: BackupTaskLike): boolean {
   return failedTaskKind(task) === "backup";
 }
 
 export function guestTaskLabel(type: string | undefined): string {
   return taskTypeLabel(type, "de");
-}
-
-export function backupTaskGuestId(task: BackupTaskLike): string | undefined {
-  const id = String(task.id ?? "").trim();
-  return id || undefined;
 }
 
 export const GUEST_TASK_NOTIFY_ACTIONS = new Set([

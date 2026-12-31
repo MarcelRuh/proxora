@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Host } from "@prisma/client";
 import { assertGuestIdentityFree, collectUsedGuestIpsForHost, collectUsedVmidsForHost } from "@/server/services/guest-ips";
+import { clearGuestIpCache } from "@/server/services/guest-ip-cache";
+import { loadCreateIdentity } from "@/server/services/create-options";
 import { clearInventoryCache } from "@/server/services/inventory-cache";
 
-const { findMany, clientForHost } = vi.hoisted(() => ({ findMany: vi.fn(), clientForHost: vi.fn() }));
-vi.mock("@/lib/db", () => ({ prisma: { host: { findMany } } }));
+const { findMany, clientForHost, settings } = vi.hoisted(() => ({ settings: vi.fn(), findMany: vi.fn(), clientForHost: vi.fn() }));
+vi.mock("@/lib/db", () => ({ prisma: { setting: { findUnique: settings }, host: { findMany } } }));
 vi.mock("@/server/services/host-service", () => ({ clientForHost }));
 vi.mock("@/lib/logger", () => ({ logger: { warn: vi.fn() } }));
 
@@ -15,6 +17,8 @@ const peer = { ...target, id: "c", url: "https://10.0.0.252:8006", origin: "PEER
 describe("identity checks across hosts", () => {
   beforeEach(() => {
     clearInventoryCache();
+    clearGuestIpCache();
+    settings.mockResolvedValue(null);
     findMany.mockResolvedValue([target, offline, peer]);
     clientForHost.mockImplementation(async (host: Host) => {
       if (host.id === offline.id) throw new Error("offline");
@@ -26,6 +30,32 @@ describe("identity checks across hosts", () => {
     const used = await collectUsedGuestIpsForHost(target);
     expect(used.ips.sort()).toEqual(["10.0.0.1", "10.0.0.253"]);
     await expect(assertGuestIdentityFree(target, 140, "10.0.0.253")).rejects.toMatchObject({ status: 409 });
+  });
+
+  const network = { id: "10.0.0.0", prefix: 24, gateway: "10.0.0.1" };
+  it.each([60, 61, 120, 121])("never offers or accepts an unchecked IP on another host with %i guests", async (count) => {
+    const other = { ...offline, url: "https://10.0.0.2:8006" };
+    findMany.mockResolvedValue([target, other]);
+    const vms = Array.from({ length: count }, (_, i) => ({ node: "pve", vmid: i + 100 }));
+    clientForHost.mockImplementation(async (host: Host) => ({
+      http: { baseUrl: host.url },
+      listInventory: async () => ({ vms: host.id === other.id ? vms : [], containers: [] }),
+      vms: { config: async (_: string, id: number) => ({ ipconfig0: `ip=10.0.0.${id === count + 99 ? 253 : id}/24` }) },
+    }));
+    const first = await loadCreateIdentity(target, [network], true);
+    expect(first.nextid).toBe(count > 60 ? null : 252);
+    await expect(assertGuestIdentityFree(target, 253, "10.0.0.253")).rejects.toMatchObject({ status: count > 120 ? 503 : 409 });
+    expect((await loadCreateIdentity(target, [network], true)).nextid).toBe(252);
+  });
+
+  it("blocks uncertain networks only, leaving DHCP and explicitly separate subnets usable", async () => {
+    const other = { ...network, id: "10.0.1.0", gateway: "10.0.1.1" };
+    settings.mockResolvedValue({ value: { byHost: { b: [network] } } });
+    const check = await loadCreateIdentity(target, [network, other], true);
+    expect(check).toMatchObject({ nextid: null, uncheckedNetworks: [network.id] });
+    await expect(assertGuestIdentityFree(target, 141, "10.0.0.141")).rejects.toMatchObject({ status: 503 });
+    await expect(assertGuestIdentityFree(target, 141, "10.0.1.141")).resolves.toBeUndefined();
+    await expect(assertGuestIdentityFree(target, 141)).resolves.toBeUndefined();
   });
 
   it("checks the rest of a large inventory on retry before accepting a static IP", async () => {

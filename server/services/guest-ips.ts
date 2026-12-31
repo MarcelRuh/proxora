@@ -1,3 +1,5 @@
+import { parseGuestIpSettings, GUEST_IP_SETTING_KEY, type GuestIpNetwork } from "@/lib/create-ip";
+import { cidrContainsIpv4 } from "@/lib/wireguard-conf";
 import { mapPool } from "@/lib/async-pool";
 import { ipsFromGuest, peekGuestIpCache } from "@/server/services/guest-ip-cache";
 import { hostsInGuestIdentityScope, identityConflict } from "@/lib/guest-identity";
@@ -34,7 +36,7 @@ export async function collectUsedGuestIps(
   client: ProxmoxClient,
   hostId: string,
   requireComplete = true,
-): Promise<{ vmids: number[]; ips: string[] }> {
+): Promise<{ vmids: number[]; ips: string[]; incomplete?: boolean }> {
   const listed = await listedGuests(client, hostId);
   const vmids = listed.map((g) => g.vmid).filter((id) => Number.isInteger(id) && id > 0);
   const ips = new Set<string>();
@@ -78,7 +80,7 @@ export async function collectUsedGuestIps(
   if (requireComplete && checked < missing.length) {
     throw new AppError(503, "Gastkonfigurationen noch nicht vollständig geprüft. Bitte erneut versuchen.", "IP_CHECK_INCOMPLETE");
   }
-  return { vmids, ips: [...ips] };
+  return { vmids, ips: [...ips], ...(checked < missing.length ? { incomplete: true } : {}) };
 }
 
 async function forEachHostInScope<T>(
@@ -130,30 +132,54 @@ export function hostIpFromUrl(url: string): string | null {
 }
 
 /** VMIDs and guest IPs in the create-target scope (local lab or one colleague cluster). */
-export async function collectUsedGuestIpsForHost(target: Host): Promise<{ vmids: number[]; ips: string[] }> {
+export async function collectUsedGuestIpsForHost(target: Host) {
+  const incomplete = new Set<string>();
   const parts = await forEachHostInScope(
     target,
     async (client, hostId, host) => {
       const used = await collectUsedGuestIps(client, hostId, hostId === target.id);
+      if (used.incomplete) incomplete.add(hostId);
       const hostIp = hostIpFromUrl(host.url);
       return hostIp ? { vmids: used.vmids, ips: [...used.ips, hostIp] } : used;
     },
     (host) => {
+      incomplete.add(host.id);
       // The API address is known even if the Proxmox client could not be created.
       const hostIp = hostIpFromUrl(host.url);
       return { vmids: [], ips: hostIp ? [hostIp] : [] };
     },
   );
-  return mergeUsedGuestSets(parts);
+  // Only an explicit per-host subnet list can rule out overlap. Never infer
+  // guest networks from a host's management address or send host IDs to clients.
+  const ranges: GuestIpNetwork[] = [];
+  if (incomplete.size) {
+    const row = await prisma.setting.findUnique({ where: { key: GUEST_IP_SETTING_KEY } });
+    const { byHost } = parseGuestIpSettings(row?.value);
+    for (const id of incomplete) {
+      const explicit = byHost[id];
+      if (!explicit?.length) {
+        ranges.push({ id: "0.0.0.0", prefix: 0, gateway: "" });
+        break;
+      }
+      ranges.push(...explicit);
+    }
+  }
+  return {
+    ...mergeUsedGuestSets(parts),
+    unchecked: (ip: string, prefix = 32) => ranges.some((net) =>
+      cidrContainsIpv4(`${net.id}/${net.prefix}`, ip) || cidrContainsIpv4(`${ip}/${prefix}`, net.id)),
+  };
 }
 
 export async function assertGuestIdentityFree(host: Host, vmid: number, ip?: string | null) {
   if (isReservedVmid(vmid)) throw new ValidationError(`VMID ${vmid} ist reserviert und für neue Gäste gesperrt`);
   if (!Number.isSafeInteger(vmid) || vmid < MIN_VMID) throw new ValidationError(`VMID muss mindestens ${MIN_VMID} sein`);
-  const used = ip
-    ? await collectUsedGuestIpsForHost(host)
-    : { vmids: await collectUsedVmidsForHost(host), ips: [] as string[] };
+  const checked = ip ? await collectUsedGuestIpsForHost(host) : null;
+  const used = checked ?? { vmids: await collectUsedVmidsForHost(host) };
   const conflict = identityConflict(used, vmid, ip);
   if (conflict === "vmid") throw new ConflictError(`VMID ${vmid} ist bereits vergeben`);
   if (conflict === "ip") throw new ConflictError(`IPv4 ${ip} ist bereits vergeben`);
+  if (ip && checked?.unchecked(ip)) {
+    throw new AppError(503, "IP-Prüfung für dieses Netz unvollständig. Bitte erneut versuchen.", "IP_CHECK_INCOMPLETE");
+  }
 }

@@ -69,7 +69,7 @@ export default function CreateLxcPage() {
   const form = !draft.hostId && creatable.length === 1 && creatable[0]
     ? { ...draft, hostId: creatable[0].id }
     : draft;
-  const { data: options, noSuggestion, error, identityUnavailable } = useCreateOptions(form.hostId, form.ipMode, form.node, form.network);
+  const { data: options, noSuggestion, error, recheckConflict, identityUnavailable } = useCreateOptions(form.hostId, form.ipMode, form.node, form.network);
 
   const [appliedOptions, setAppliedOptions] = useState<typeof options>();
 
@@ -159,6 +159,7 @@ export default function CreateLxcPage() {
       });
     },
     onError: (e: Error) => {
+      recheckConflict(e);
       setProgressError(e.message);
       setProgress("error");
     },

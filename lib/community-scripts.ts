@@ -68,15 +68,6 @@ export type CommunityScriptSummary = {
   installs30d?: number | null;
 };
 
-export type CommunityScriptInstallMethod = {
-  type: string;
-  os: string | null;
-  version: string | null;
-  cpu: number | null;
-  ramMb: number | null;
-  diskGb: number | null;
-};
-
 export function communityScriptKindFromTypeId(typeId: unknown): CommunityScriptKind {
   const id = String(typeId ?? "").trim();
   return TYPE_BY_ID[id] ?? "lxc";

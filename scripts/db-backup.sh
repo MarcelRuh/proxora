@@ -92,16 +92,66 @@ prune() {
     done
 }
 
+status_dir="${BACKUP_STATUS_DIR:-}"
+if [ "${1:-}" = "--health" ]; then
+  [ -n "$status_dir" ] || exit 1
+  for kind in backup restore; do
+    [ ! -e "$status_dir/$kind-failed" ] || exit 1
+    stamp=$(stat -c %Y "$status_dir/$kind-ok") || exit 1
+    [ "$(($(date +%s) - stamp))" -lt 108000 ] || exit 1
+  done
+  exit 0
+fi
+
+check_daily() {
+  if due; then
+    # The first start can race schema creation. Do not retain an empty
+    # cluster as today's successful backup.
+    if [ -n "$status_dir" ] && [ -z "$(latest_dump)" ]; then
+      attempts=0
+      until psql -X -v ON_ERROR_STOP=1 -c 'SELECT 1 FROM public."AuditLog" LIMIT 0' >/dev/null 2>&1; do
+        attempts=$((attempts + 1))
+        if [ "$attempts" -ge 30 ]; then
+          log "initial schema unavailable, deferring first dump"
+          touch "$status_dir/backup-failed"
+          return 1
+        fi
+        sleep 2
+      done
+    fi
+    if ! dump; then
+      [ -z "$status_dir" ] || touch "$status_dir/backup-failed"
+      return 1
+    fi
+    if [ -z "$status_dir" ]; then
+      prune
+      return
+    fi
+    rm -f "$status_dir/backup-failed" || return 1
+  fi
+  [ -n "$status_dir" ] || return 0
+  archive=$(latest_dump)
+  [ -s "$archive" ] || return 1
+  touch -r "$archive" "$status_dir/backup-ok" || return 1
+  if [ -n "$(find "$status_dir" -name restore-ok -newer "$archive" -print)" ] && [ ! -e "$status_dir/restore-failed" ]; then
+    return 0
+  fi
+  if timeout 900 su-exec postgres env -i PATH="$PATH" sh "$(dirname "$SELF")/verify-daily.sh" < "$archive"; then
+    touch "$status_dir/restore-ok" && rm -f "$status_dir/restore-failed" || return 1
+    log "restore verified for $(basename "$archive")"
+    prune
+  else
+    touch "$status_dir/restore-failed"
+    log "restore FAILED; keeping all dumps"
+    return 1
+  fi
+}
+
 mkdir -p "$BACKUP_DIR" || exit 1
 while true; do
-  if due; then
-    if dump; then
-      prune
-    elif [ "${1:-}" = "--once" ]; then
-      exit 1
-    fi
-  fi
-  [ "${1:-}" = "--once" ] && exit 0
+  result=0
+  check_daily || result=1
+  [ "${1:-}" = "--once" ] && exit "$result"
   sleep "$BACKUP_CHECK_INTERVAL"
   if sh -n "$SELF" 2>/dev/null; then
     exec sh "$SELF"

@@ -129,13 +129,6 @@ export interface ProxmoxAptUpdate {
   Arch?: string;
 }
 
-export interface TermProxyResult {
-  port: string;
-  ticket: string;
-  user: string;
-  upid?: string;
-}
-
 export interface ClusterStatusEntry {
   type: string;
   id: string;

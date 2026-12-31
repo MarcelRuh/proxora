@@ -65,6 +65,8 @@ type CatalogResponse = {
   fetchedAt: number;
   total: number;
   stale?: boolean;
+  refreshing?: boolean;
+  retryInMs?: number;
   hasInstallStats?: boolean;
 };
 
@@ -274,6 +276,7 @@ export function CommunityScriptsPanel({
     queryKey: CATALOG_QUERY_KEY,
     queryFn: () => fetchCatalog(),
     staleTime: 5 * 60_000,
+    refetchInterval: q => q.state.data?.refreshing ? 1500 : q.state.data?.retryInMs ?? false,
   });
   const errorDetail = catalogErrorDetail(error);
 
@@ -497,7 +500,14 @@ export function CommunityScriptsPanel({
         </p>
       ) : null}
 
-      {data?.stale ? <p className="text-sm text-warning">{t("cs.staleCache")}</p> : null}
+      {data?.refreshing || data?.stale ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          {t(data.refreshing ? "cs.refreshing" : "cs.staleCache")}{" "}
+          {data.fetchedAt > 0 && <time dateTime={new Date(data.fetchedAt).toISOString()}>
+            {new Date(data.fetchedAt).toLocaleString(locale)}
+          </time>}
+        </p>
+      ) : null}
 
       {isError ? (
         <div className="flex flex-wrap items-center gap-2 text-sm text-destructive">

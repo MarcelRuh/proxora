@@ -35,8 +35,6 @@ import {
   type GuestFileResult,
 } from "@/lib/guest-files";
 import { isWindowsOstype } from "@/lib/iso-images";
-import { guestFilePermission } from "@/lib/permissions";
-import { shareHasPermission, type ShareLevel } from "@/lib/federation-access";
 import { outboundToken, peerHttpBase } from "@/server/services/wireguard-service";
 import { GUEST_UPLOAD_OFFSET_HEADER, GUEST_UPLOAD_PREFIX_HEADER, GUEST_UPLOAD_SIZE_HEADER } from "@/lib/guest-file-http";
 import { clientForHost } from "@/server/services/host-service";
@@ -1247,15 +1245,4 @@ export async function runGuestFileOp(host: Host, input: GuestFileRequest): Promi
     if (error instanceof ValidationError || error instanceof ForbiddenError) throw error;
     throw fileError(error, "SSH fehlgeschlagen");
   }
-}
-
-export function shareAllowsGuestFiles(
-  level: ShareLevel,
-  permissions: readonly string[] | null | undefined,
-  kind: "vm" | "lxc",
-): boolean {
-  return shareHasPermission(level, permissions, [
-    guestFilePermission(kind, "read"),
-    guestFilePermission(kind, "write"),
-  ]);
 }

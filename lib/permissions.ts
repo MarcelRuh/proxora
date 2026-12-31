@@ -232,10 +232,6 @@ export function expandPermissions(granted: readonly string[] | undefined): Set<s
   return out;
 }
 
-export function isPermission(value: string): value is Permission {
-  return (PERMISSIONS as readonly string[]).includes(value);
-}
-
 export function sanitizePermissions(values: readonly string[]): Permission[] {
   const expanded = expandPermissions(values);
   return ALL_PERMISSIONS.filter((p) => expanded.has(p));

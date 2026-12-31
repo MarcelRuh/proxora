@@ -11,6 +11,7 @@ export type CreateOptions = {
   bridges: Array<{ iface?: string; type?: string }>;
   networks?: GuestIpNetwork[];
   usedIps?: string[];
+  uncheckedNetworks?: string[];
   usedVmids?: number[];
 };
 

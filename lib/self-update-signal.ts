@@ -18,10 +18,6 @@ export function isUpdateBusyFromSignal(dir: string): boolean {
   return existsSync(path.join(dir, UPDATE_REQUEST_FILE)) || existsSync(path.join(dir, UPDATE_LOCK_FILE));
 }
 
-export function hasDockerSocket(sock = "/var/run/docker.sock"): boolean {
-  return existsSync(sock);
-}
-
 /** Sidecar ignores the payload; only the file's existence is the trigger. */
 export function writeUpdateRequest(dir: string, now: string = new Date().toISOString()): void {
   mkdirSync(dir, { recursive: true });

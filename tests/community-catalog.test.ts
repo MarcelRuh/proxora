@@ -29,11 +29,12 @@ let html: string;
 let records: unknown[];
 let categories: unknown[];
 let offline: boolean;
+let totalItems: number | undefined;
 const fetchMock = vi.fn(async (url: string, opts?: RequestInit) => {
   if (opts?.method === "HEAD") return new Response(null);
   if (url === site) return new Response(html);
   if (offline) throw new Error("offline");
-  if (url.startsWith(COMMUNITY_SCRIPTS_DB + "?")) return Response.json({ items: records, totalPages: 1 });
+  if (url.startsWith(COMMUNITY_SCRIPTS_DB + "?")) return Response.json({ items: records, totalPages: 1, totalItems });
   if (url.startsWith(COMMUNITY_SCRIPTS_CATEGORIES_DB + "?")) return Response.json({ items: categories });
   throw new Error("unexpected request");
 });
@@ -48,6 +49,7 @@ beforeEach(async () => {
   records = [];
   categories = [];
   offline = false;
+  totalItems = undefined;
 });
 afterEach(async () => {
   vi.unstubAllEnvs();
@@ -88,6 +90,18 @@ it("keeps the fuller database fields even without the stats page", async () => {
   records = [{ ...vm, type: SCRIPT_TYPE_IDS.vm, port: 8000 }];
   const { listCommunityScripts } = await import("@/server/services/community-scripts");
   expect(await listCommunityScripts()).toMatchObject({ total: 1, hasInstallStats: false, scripts: [{ port: 8000 }] });
+});
+
+it("keeps a good cache if the API reports more scripts than it sends", async () => {
+  const { listCommunityScripts } = await import("@/server/services/community-scripts");
+  await listCommunityScripts();
+  const original = await readFile(file, "utf8");
+  categories = [category];
+  records = [{ ...vm, type: SCRIPT_TYPE_IDS.vm }];
+  totalItems = 2;
+  html = "";
+  expect(await listCommunityScripts({ force: true })).toMatchObject({ stale: true, total: 1 });
+  expect(await readFile(file, "utf8")).toBe(original);
 });
 
 it("preserves the last working catalog when a refresh returns no usable data", async () => {
@@ -145,3 +159,45 @@ it("coalesces overlapping refreshes", async () => {
   expect(fetchMock.mock.calls.filter(([url]) => url === site)).toHaveLength(1);
   expect(results.map(r => r.total)).toEqual([1, 1, 1]);
 });
+
+it("returns a usable page without waiting for a stalled database", async () => {
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    url.startsWith(COMMUNITY_SCRIPTS_DB + "?") ? new Promise(() => {}) : fetchMock(url, init));
+  const { listCommunityScripts } = await import("@/server/services/community-scripts");
+  expect(await listCommunityScripts()).toMatchObject({ total: 1, stale: false });
+}, 2000);
+
+it("returns stale data immediately, backs off after failure and honors manual refresh", async () => {
+  const { listCommunityScripts } = await import("@/server/services/community-scripts");
+  await listCommunityScripts();
+  const old = JSON.parse(await readFile(file, "utf8"));
+  await writeFile(file, JSON.stringify({ ...old, fetchedAt: Date.now() - 7 * 3600000 }));
+  vi.resetModules();
+  const service = await import("@/server/services/community-scripts");
+  offline = true;
+  html = "";
+  fetchMock.mockClear();
+  const cached = await service.listCommunityScripts();
+  expect(cached).toMatchObject({ total: 1, stale: true, refreshing: true });
+  await vi.waitFor(async () => expect((await service.listCommunityScripts()).refreshing).toBe(false));
+  for (let n = 0; n < 5; n++) expect((await service.listCommunityScripts()).stale).toBe(true);
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  expect((await service.listCommunityScripts()).retryInMs).toBeGreaterThan(0);
+  html = page();
+  expect((await service.listCommunityScripts({ force: true })).stale).toBe(false);
+});
+
+it("fills in slow statistics without delaying the database catalog", async () => {
+  categories = [category];
+  records = [{ ...vm, type: SCRIPT_TYPE_IDS.vm }];
+  let finish!: (value: Response) => void;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    url === site ? new Promise<Response>(resolve => { finish = resolve; }) : fetchMock(url, init));
+  const service = await import("@/server/services/community-scripts");
+  expect(await service.listCommunityScripts()).toMatchObject({ refreshing: true, hasInstallStats: false });
+  expect(await service.catalogHealth()).toMatchObject({ source: "database", state: "ok" });
+  finish(new Response(page()));
+  await vi.waitFor(async () => expect(await service.listCommunityScripts()).toMatchObject({
+    refreshing: false, scripts: [{ installs30d: 17 }],
+  }));
+}, 2000);

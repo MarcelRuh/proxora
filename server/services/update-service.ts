@@ -151,16 +151,3 @@ export async function pruneObsoleteHostUpdateJobs(): Promise<number> {
   const result = await prisma.job.deleteMany({ where: { type: "host.update" } });
   return result.count;
 }
-
-export async function listJobs(type?: string) {
-  if (type === "host.update") {
-    await pruneObsoleteHostUpdateJobs();
-    return [];
-  }
-  return prisma.job.findMany({
-    where: type ? { type } : undefined,
-    include: { host: { select: { id: true, name: true } } },
-    orderBy: { createdAt: "desc" },
-    take: 100,
-  });
-}

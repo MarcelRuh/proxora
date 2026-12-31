@@ -1,5 +1,6 @@
 "use client";
 
+import { OperationsSummary } from "@/components/dashboard/operations";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -101,6 +102,8 @@ export default function DashboardPage() {
           </Button>
         </div>
       ) : null}
+
+      {canProxora && <OperationsSummary update={proxora.isError ? null : proxoraStatus ?? null} />}
 
       {proxoraStatus?.updating ? (
         <p className="text-sm">

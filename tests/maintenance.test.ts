@@ -21,11 +21,11 @@ describe.skipIf(process.platform === "win32")("maintenance scripts", () => {
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  function check(keep: string) {
+  function check(keep: string, monitor = false) {
     return spawnSync("sh", ["scripts/db-backup.sh", "--once"], {
       encoding: "utf8",
       timeout: 5000,
-      env: { NODE_ENV: "test", PATH: dir + ":" + process.env.PATH, BACKUP_DIR: dir, BACKUP_KEEP: keep, BACKUP_HOUR: "00" },
+      env: { NODE_ENV: "test", PATH: dir + ":" + process.env.PATH, BACKUP_DIR: dir, BACKUP_KEEP: keep, BACKUP_HOUR: "00", ...(monitor ? { BACKUP_STATUS_DIR: dir } : {}) },
     });
   }
   const daily = () => readdirSync(dir).filter((name) => /^proxora-\d{4}-\d\d-\d\d\.dump$/.test(name));
@@ -71,6 +71,28 @@ describe.skipIf(process.platform === "win32")("maintenance scripts", () => {
     expect(result.stdout).not.toContain("wrote");
     expect(daily()).toHaveLength(2);
     expect(readdirSync(dir).filter((n) => n.endsWith(".partial"))).toEqual(["proxora-other.dump.partial"]);
+  });
+
+  it("preserves older backups on restore failure and retries the actual file before pruning", () => {
+    stub("su-exec", "exit 1");
+    expect(check("1", true).status).toBe(1);
+    expect(existsSync(file("restore-failed"))).toBe(true);
+    expect(existsSync(file("backup-ok"))).toBe(true);
+    expect(daily()).toHaveLength(3);
+    stub("su-exec", 'grep -q test');
+    expect(check("1", true).status).toBe(0);
+    expect(existsSync(file("restore-failed"))).toBe(false);
+    expect(existsSync(file("restore-ok"))).toBe(true);
+    expect(daily()).toHaveLength(1);
+    stub("su-exec", "exit 1");
+    expect(check("1", true).status).toBe(0);
+  });
+
+  it("reports failed dumps to the monitor without replacing the last success", () => {
+    stub("pg_dump", "exit 1");
+    expect(check("1", true).status).toBe(1);
+    expect(existsSync(file("backup-failed"))).toBe(true);
+    expect(existsSync(file("backup-ok"))).toBe(false);
   });
 
   it("writes separate WireGuard peers without key material in the status file", () => {

@@ -330,19 +330,19 @@ export function WebConsole({ hostId, node, kind, vmid, cmd, initialInput, fill, 
               </Button>
             </ConfirmAction>
           ) : null}
-          <Button size="icon" variant="ghost" onClick={() => setFontSize((s) => Math.max(10, s - 1))}>
+          <Button size="icon" variant="ghost" aria-label={t("console.smaller")} title={t("console.smaller")} onClick={() => setFontSize((s) => Math.max(10, s - 1))}>
             <Minus className="h-3 w-3" />
           </Button>
-          <Button size="icon" variant="ghost" onClick={() => setFontSize((s) => Math.min(22, s + 1))}>
+          <Button size="icon" variant="ghost" aria-label={t("console.larger")} title={t("console.larger")} onClick={() => setFontSize((s) => Math.min(22, s + 1))}>
             <Plus className="h-3 w-3" />
           </Button>
-          <Button size="icon" variant="ghost" onClick={() => setNonce((n) => n + 1)}>
+          <Button size="icon" variant="ghost" aria-label={t("console.reconnect")} title={t("console.reconnect")} onClick={() => setNonce((n) => n + 1)}>
             <RefreshCw className="h-3 w-3" />
           </Button>
           <Button
             size="icon"
             variant="ghost"
-            onClick={() => containerRef.current?.parentElement?.requestFullscreen()}
+            aria-label={t("console.fullscreen")} title={t("console.fullscreen")} onClick={() => containerRef.current?.parentElement?.requestFullscreen()}
           >
             <Maximize2 className="h-3 w-3" />
           </Button>

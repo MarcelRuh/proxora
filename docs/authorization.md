@@ -43,4 +43,4 @@ System roles cannot be deleted. Their permission lists are refreshed from code o
 - No guest rows → all guests on allowed hosts.
 - Guest rows → only those `(hostId, kind, vmid)` tuples.
 
-`requirePermission()` in route handlers is the source of truth. Guest power actions map through `permissionForGuestAction()`. Destructive actions additionally require `confirm: true` in the JSON body.
+`apiRoute()` checks the required permissions with `userHasAnyPermission()` after loading the session. Guest power actions map through `permissionForGuestAction()`. Destructive actions additionally require `confirm: true` in the JSON body.

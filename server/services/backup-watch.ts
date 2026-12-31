@@ -1,3 +1,4 @@
+import { monitorBackups } from "./backup-health";
 import { HostOrigin } from "@prisma/client";
 import { mapPool } from "@/lib/async-pool";
 import { failedTaskKind, guestTaskLabel } from "@/lib/backup-tasks";
@@ -104,6 +105,7 @@ async function tick() {
   if (running) return;
   running = true;
   try {
+    await monitorBackups();
     const notified = await scanFailedBackupTasks();
     if (notified) logger.info({ notified }, "Task failure notifications sent");
   } catch (error) {
@@ -128,10 +130,4 @@ export function startBackupWatchScheduler() {
     void tick();
   }, BACKUP_WATCH_STARTUP_DELAY_MS);
   startup.unref?.();
-}
-
-/** Tests only. */
-export function resetBackupWatchState() {
-  seenFailedUpids.clear();
-  primed = false;
 }

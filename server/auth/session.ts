@@ -1,7 +1,6 @@
 import { cookies, headers } from "next/headers";
 import { SESSION_COOKIE } from "@/lib/env";
-import { ForbiddenError, UnauthorizedError } from "@/lib/errors";
-import { userHasPermission, type Permission } from "@/lib/permissions";
+import { UnauthorizedError } from "@/lib/errors";
 import { PEER_IP_HEADER, resolveClientIp } from "@/server/http/client-ip";
 import {
   getSessionFromToken,
@@ -33,14 +32,6 @@ export async function getSession(): Promise<AuthSession | null> {
 export async function requireSession(): Promise<AuthSession> {
   const session = await getSession();
   if (!session) throw new UnauthorizedError();
-  return session;
-}
-
-export async function requirePermission(permission: Permission): Promise<AuthSession> {
-  const session = await requireSession();
-  if (!userHasPermission(session.user, permission)) {
-    throw new ForbiddenError();
-  }
   return session;
 }
 

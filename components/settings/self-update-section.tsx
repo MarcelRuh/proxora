@@ -1,5 +1,6 @@
 "use client";
 
+import { OperationsSummary } from "@/components/dashboard/operations";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -121,6 +122,7 @@ export function SelfUpdateSection({ compact = false }: { compact?: boolean }) {
         )}
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
+        {!compact && <OperationsSummary />}
         {error ? <p className="text-destructive">{error}</p> : null}
         {success ? <p className="whitespace-pre-wrap text-success">{success}</p> : null}
         {status ? (

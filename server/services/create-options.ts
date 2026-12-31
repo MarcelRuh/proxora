@@ -1,4 +1,4 @@
-import { DEFAULT_GUEST_NETWORK, nextStaticVmid, type GuestIpNetwork } from "@/lib/create-ip";
+import { GUEST_IP_NETWORKS, nextStaticVmid, type GuestIpNetwork } from "@/lib/create-ip";
 import { nextDescendingVmid } from "@/lib/next-vmid";
 import { inventoryStorageForNode, type StorageOverviewItem } from "@/lib/storage-overview";
 import type { ProxmoxClient } from "@/server/proxmox/client";
@@ -74,11 +74,14 @@ export async function loadCreateIdentity(
   host: Host,
   networks: GuestIpNetwork[],
   withIps: boolean,
-): Promise<{ nextid: number | null; usedIps: string[]; usedVmids: number[] }> {
+): Promise<{ nextid: number | null; usedIps: string[]; usedVmids: number[]; uncheckedNetworks?: string[] }> {
   if (withIps) {
     const used = await collectUsedGuestIpsForHost(host);
-    const nextid = nextStaticVmid(used.vmids, used.ips, networks[0]?.id ?? DEFAULT_GUEST_NETWORK, networks);
-    return { nextid, usedIps: used.ips, usedVmids: used.vmids };
+    const nets = networks.length ? networks : GUEST_IP_NETWORKS;
+    const uncheckedNetworks = nets.filter(n => used.unchecked(n.id, n.prefix)).map(n => n.id);
+    const first = nets[0]!.id;
+    const nextid = uncheckedNetworks.includes(first) ? null : nextStaticVmid(used.vmids, used.ips, first, nets);
+    return { nextid, usedIps: used.ips, usedVmids: used.vmids, uncheckedNetworks };
   }
   const usedVmids = await collectUsedVmidsForHost(host);
   return {

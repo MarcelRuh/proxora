@@ -1,6 +1,3 @@
-import { parseProxoraAndroidVersion } from "@/lib/android-apk";
-import { parseProxoraDesktopVersion } from "@/lib/desktop-shell";
-
 export type ProxoraDesktopBridge = {
   version?: string;
   openExternal?: (url: string) => void;
@@ -10,23 +7,6 @@ declare global {
   interface Window {
     ProxoraDesktop?: ProxoraDesktopBridge;
   }
-}
-
-/** True when running inside the Android or Desktop Proxora shell. */
-export function isProxoraAppShell(): boolean {
-  if (typeof window === "undefined") return false;
-  if (window.ProxoraAndroid || window.ProxoraDesktop) return true;
-  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
-  return Boolean(parseProxoraAndroidVersion(ua) || parseProxoraDesktopVersion(ua));
-}
-
-/** True when the shell can open https links without navigating the Proxora UI away. */
-export function canOpenExternalNatively(): boolean {
-  if (typeof window === "undefined") return false;
-  if (typeof window.ProxoraAndroid?.openExternal === "function") return true;
-  if (typeof window.ProxoraDesktop?.openExternal === "function") return true;
-  // Desktop/Android intercept main-frame navigation to foreign hosts.
-  return isProxoraAppShell();
 }
 
 /**

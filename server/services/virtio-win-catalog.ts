@@ -13,10 +13,6 @@ const FETCH_TIMEOUT_MS = 12_000;
 
 let cache: { at: number; item: IsoCatalogItem } | null = null;
 
-export function clearVirtioCatalogCache() {
-  cache = null;
-}
-
 async function fetchArchiveHtml(): Promise<string> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
