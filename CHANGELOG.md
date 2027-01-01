@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Choose Atlas for a light workspace with a desktop toolbar and a grid of hosts. Preview all six designs at sign-in or in Settings → Appearance. Existing selections are preserved.
+
+### Changed
+
+- Give Operator compact host rows, Atelier a split report, Brutal high-contrast tiles and Harbor circular resource gauges. Improve keyboard navigation and contrast on small screens.
+
 ## [2.7.11] – 2026-12-31
 
 ### Added

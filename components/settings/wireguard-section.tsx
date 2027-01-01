@@ -241,11 +241,11 @@ export function WireguardSection() {
           {diagnostics ? (
             <div className="space-y-3">
               <div className="flex flex-wrap items-center gap-2 text-sm">
-                <span className={diagnostics.up ? "text-emerald-400" : "text-rose-400"}>
+                <span className={diagnostics.up ? "text-success" : "text-danger"}>
                   {diagnostics.up ? t("peers.diagUp") : t("peers.diagDown")}
                 </span>
                 {diagnostics.error ? (
-                  <span className="text-xs text-rose-300">{t("peers.diagError", { error: diagnostics.error })}</span>
+                  <span className="text-xs text-danger">{t("peers.diagError", { error: diagnostics.error })}</span>
                 ) : null}
                 {diagnostics.checkedAt ? (
                   <span className="text-xs text-muted-foreground">
@@ -259,9 +259,9 @@ export function WireguardSection() {
                     const key = `peers.hint.${hint.code}` as Parameters<typeof t>[0];
                     const color =
                       hint.level === "error"
-                        ? "text-rose-300"
+                        ? "text-danger"
                         : hint.level === "warn"
-                          ? "text-amber-300"
+                          ? "text-warning"
                           : "text-muted-foreground";
                     return (
                       <li key={`${hint.code}-${i}`} className={`text-xs ${color}`}>
@@ -284,7 +284,7 @@ export function WireguardSection() {
                           ? t("peers.diagHandshakeNever")
                           : t("peers.diagHandshakeAge", { sec: String(rp.latestHandshakeAgeSec) })}
                         {" · "}
-                        <span className={rp.handshakeOk ? "text-emerald-400" : "text-amber-300"}>
+                        <span className={rp.handshakeOk ? "text-success" : "text-warning"}>
                           {rp.handshakeOk ? t("peers.diagHandshakeOk") : t("peers.diagHandshakeStale")}
                         </span>
                       </p>
@@ -623,7 +623,7 @@ function PeerCard({
             <p className="text-xs text-muted-foreground">
               {peer.paired ? t("peers.paired") : t("peers.waiting")}
               {" · "}
-              <span className={presence.online ? "text-emerald-400" : "text-amber-300"}>{presenceLabel}</span>
+              <span className={presence.online ? "text-success" : "text-warning"}>{presenceLabel}</span>
               {peer.lastSeenAt ? ` · ${new Date(peer.lastSeenAt).toLocaleString()}` : ""}
             </p>
           </div>

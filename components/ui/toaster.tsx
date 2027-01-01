@@ -7,7 +7,7 @@ export function AppToaster() {
   const { uiTheme } = useUiTheme();
   return (
     <Toaster
-      theme={uiTheme === "atelier" ? "light" : "dark"}
+      theme={uiTheme === "atelier" || uiTheme === "atlas" ? "light" : "dark"}
       richColors
       position="top-right"
       toastOptions={{

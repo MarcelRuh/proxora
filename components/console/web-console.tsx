@@ -280,7 +280,7 @@ export function WebConsole({ hostId, node, kind, vmid, cmd, initialInput, fill, 
         fill ? "h-full min-h-0" : "min-h-[420px]",
       )}
     >
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-2 border-b border-border bg-card px-3 py-2 text-xs text-muted-foreground">
         <span
           className={
             status === "connected" ? "text-success" : status === "error" ? "text-danger" : "text-warning"
@@ -296,7 +296,7 @@ export function WebConsole({ hostId, node, kind, vmid, cmd, initialInput, fill, 
               : `${kind.toUpperCase()} ${vmid ?? node} @ ${node}`}
         </span>
         {detail && status === "error" ? <span className="text-danger">{detail}</span> : null}
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex flex-wrap items-center gap-1">
           {kind === "lxc" ? (
             <ConfirmAction
               title={t("guest.consoleAptTitle")}

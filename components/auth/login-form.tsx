@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { api, ApiRequestError } from "@/lib/api";
+import { BrandMark } from "@/components/layout/brand-mark";
 import { UiAtmosphere } from "@/components/layout/ui-atmosphere";
 import { APP_NAME } from "@/lib/version";
 import { useI18n } from "@/components/i18n/locale-provider";
@@ -58,18 +59,24 @@ export function LoginForm({ next }: { next: string }) {
   }
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center p-4">
+    <main className="login-shell relative flex min-h-screen items-center justify-center p-4">
       <UiAtmosphere />
-      <Card className="relative z-10 w-full max-w-md">
-        <CardHeader className="items-center text-center">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="/brand/proxora-logo-mark.png"
-            alt={APP_NAME}
-            width={560}
-            height={503}
-            className="proxora-brand-img mx-auto mb-2 h-auto w-52 object-contain"
-          />
+      <Card className="login-card relative z-10 w-full max-w-md">
+        <CardHeader className="login-heading items-center text-center">
+          <h1>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/brand/proxora-logo-mark.png"
+              alt={APP_NAME}
+              width={560}
+              height={503}
+              className="login-wordmark proxora-brand-img mx-auto mb-2 h-auto w-52 object-contain"
+            />
+            <span className="login-brand">
+              <BrandMark />
+              {APP_NAME}
+            </span>
+          </h1>
           <CardDescription>{ticket ? t("login.totpSubtitle") : t("login.subtitle")}</CardDescription>
         </CardHeader>
         <CardContent>
@@ -132,6 +139,6 @@ export function LoginForm({ next }: { next: string }) {
           </form>
         </CardContent>
       </Card>
-    </div>
+    </main>
   );
 }

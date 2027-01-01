@@ -48,9 +48,9 @@ function poolTone(health: string, allHealthy: boolean) {
 }
 
 function diskDotClass(disk: ZfsDisk) {
-  if (disk.healthy) return "bg-emerald-500";
-  if (disk.state === "DEGRADED") return "bg-amber-400";
-  return "bg-red-500";
+  if (disk.healthy) return "bg-success";
+  if (disk.state === "DEGRADED") return "bg-warning";
+  return "bg-danger";
 }
 
 function PoolCard({ hostId, node, pool }: { hostId: string; node: string; pool: ZfsPool }) {
@@ -82,7 +82,7 @@ function PoolCard({ hostId, node, pool }: { hostId: string; node: string; pool: 
       <div
         className={cn(
           "mb-4 rounded-[var(--ui-radius)] px-3 py-2 text-sm font-medium",
-          allHealthy ? "bg-emerald-500/15 text-emerald-400" : "bg-amber-500/15 text-amber-300",
+          allHealthy ? "bg-success/10 text-success" : "bg-warning/10 text-warning",
         )}
       >
         {allHealthy

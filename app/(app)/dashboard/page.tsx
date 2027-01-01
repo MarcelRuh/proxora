@@ -4,7 +4,7 @@ import { OperationsSummary } from "@/components/dashboard/operations";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
+import { Box, Cpu, Download, RefreshCw, Server, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ProgressBar, Skeleton } from "@/components/ui/misc";
 import { PageHeader } from "@/components/layout/page-header";
@@ -76,7 +76,7 @@ export default function DashboardPage() {
   const alertC = data.cpuTempAlertC ?? 85;
 
   return (
-    <div className="space-y-6">
+    <div className="dashboard space-y-6">
       <PageHeader
         kicker={t("dashboard.kicker")}
         title={t("dashboard.title")}
@@ -174,8 +174,8 @@ function FleetSummary({
   const offline = Math.max(0, hostsTotal - hostsOnline);
   const stopped = Math.max(0, totalGuests - running);
   return (
-    <section aria-label={t("dashboard.kicker")} className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-      <SummaryTile label={t("dashboard.hosts")} href="/hosts">
+    <section aria-label={t("dashboard.kicker")} className="fleet-summary grid grid-cols-2 gap-3 xl:grid-cols-4">
+      <SummaryTile icon={Server} label={t("dashboard.hosts")} href="/hosts">
         <p className="proxora-stat text-2xl tabular-nums">
           {hostsOnline}
           <span className="text-base text-muted-foreground">/{hostsTotal}</span>
@@ -184,7 +184,7 @@ function FleetSummary({
           {offline > 0 ? t("dashboard.offlineCount", { n: offline }) : t("dashboard.allHostsOnline")}
         </p>
       </SummaryTile>
-      <SummaryTile label={t("dashboard.guests")} href="/vms">
+      <SummaryTile icon={Box} label={t("dashboard.guests")} href="/vms">
         <p className="proxora-stat text-2xl tabular-nums">
           {running}
           <span className="text-base text-muted-foreground">/{totalGuests}</span>
@@ -194,9 +194,9 @@ function FleetSummary({
           {stopped > 0 ? ` · ${t("dashboard.stoppedCount", { n: stopped })}` : ""}
         </p>
       </SummaryTile>
-      <SummaryTile label={t("dashboard.resources")} className="order-last col-span-2 xl:order-none xl:col-span-1">
+      <SummaryTile icon={Cpu} label={t("dashboard.resources")} className="order-last col-span-2 xl:order-none xl:col-span-1">
         {hostsOnline > 0 ? (
-          <div className="space-y-2 pt-1">
+          <div className="fleet-readings space-y-2 pt-1">
             <MiniMeter label={t("dashboard.cpu")} value={resources.cpu * 100} />
             <MiniMeter label={t("dashboard.ram")} value={percentage(resources.memUsed, resources.memTotal)} />
             <MiniMeter label={t("dashboard.storage")} value={percentage(resources.diskUsed, resources.diskTotal)} />
@@ -205,7 +205,7 @@ function FleetSummary({
           <p className="pt-1 text-sm text-muted-foreground">{t("dashboard.noLiveData")}</p>
         )}
       </SummaryTile>
-      <SummaryTile label={t("dashboard.updates")} href="/updates" className="col-span-2 xl:col-span-1">
+      <SummaryTile icon={Download} label={t("dashboard.updates")} href="/updates" className="col-span-2 xl:col-span-1">
         {updates == null ? (
           <p className="text-sm text-muted-foreground">—</p>
         ) : updates > 0 ? (
@@ -227,11 +227,13 @@ function FleetSummary({
 }
 
 function SummaryTile({
+  icon: Icon,
   label,
   href,
   className,
   children,
 }: {
+  icon: LucideIcon;
   label: string;
   href?: string;
   className?: string;
@@ -239,11 +241,14 @@ function SummaryTile({
 }) {
   const body = (
     <>
-      <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">{label}</p>
+      <p className="fleet-label text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+        <Icon className="fleet-icon" aria-hidden />
+        {label}
+      </p>
       <div className="mt-1.5 space-y-0.5">{children}</div>
     </>
   );
-  const cls = `proxora-panel block min-h-24 min-w-0 p-4 ${className ?? ""}`;
+  const cls = `fleet-tile proxora-panel block min-h-24 min-w-0 p-4 ${className ?? ""}`;
   return href ? (
     <Link href={href} className={`${cls} transition-colors hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}>
       {body}
@@ -255,9 +260,9 @@ function SummaryTile({
 
 function MiniMeter({ label, value }: { label: string; value: number }) {
   return (
-    <div className="grid grid-cols-[3.5rem_1fr_2.75rem] items-center gap-2 text-xs">
+    <div className="fleet-reading grid grid-cols-[3.5rem_1fr_2.75rem] items-center gap-2 text-xs">
       <span className="text-muted-foreground">{label}</span>
-      <ProgressBar value={value} />
+      <ProgressBar label={label} value={value} />
       <span className="text-right font-medium tabular-nums">{Math.round(value)}%</span>
     </div>
   );
@@ -280,7 +285,7 @@ function DashboardHosts({
   const groups = groupSharedDashboardHosts(shared, t("peers.unknown"));
 
   return (
-    <div className="space-y-8">
+    <div className="host-groups space-y-8">
       {own.length > 0 ? (
         <HostGroup title={t("dashboard.own")} hosts={own} aptByHost={aptByHost} locale={locale} alertC={alertC} />
       ) : (
@@ -368,7 +373,7 @@ function HostGrid({
   showOwner: boolean;
 }) {
   return (
-    <div className="grid gap-4 xl:grid-cols-2">
+    <div className="host-grid grid gap-4 xl:grid-cols-2">
       {hosts.map((host) => (
         <HostLoad
           key={host.id}
@@ -401,8 +406,8 @@ function HostLoad({
   const numberLocale = locale === "en" ? "en-GB" : "de-DE";
 
   return (
-    <section className="proxora-panel space-y-3 p-4">
-      <div className="flex items-start justify-between gap-3">
+    <section className="host-load proxora-panel space-y-3 p-4">
+      <div className="host-name flex items-start justify-between gap-3">
         <div className="min-w-0">
           <Link href={`/hosts/${host.id}`} className="font-medium hover:text-primary">
             {host.name}
@@ -417,7 +422,7 @@ function HostLoad({
 
       {online ? (
         <>
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="host-metrics grid gap-3 sm:grid-cols-3">
             <Metric
               label={t("dashboard.cpu")}
               value={(host.cpu ?? 0) * 100}
@@ -438,7 +443,7 @@ function HostLoad({
               detail={`${bytesToSize(host.diskUsed)} / ${bytesToSize(host.diskTotal)}`}
             />
           </div>
-          <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+          <div className="host-details flex flex-wrap gap-x-4 gap-y-1 text-sm">
             <CpuTempLine
               celsius={host.cpuTempC}
               hot={host.cpuTempHot}
@@ -507,11 +512,11 @@ function CpuTempLine({
 function Metric({ label, value, detail }: { label: string; value: number; detail?: string }) {
   return (
     <div>
-      <div className="mb-1 flex justify-between gap-2 text-xs text-muted-foreground">
+      <div className="mb-1 flex flex-wrap justify-between gap-x-2 text-xs text-muted-foreground">
         <span>{label}</span>
         <span className="text-right font-medium text-foreground">{detail ?? `${Math.round(value)}%`}</span>
       </div>
-      <ProgressBar value={value} />
+      <ProgressBar label={label} value={value} />
     </div>
   );
 }

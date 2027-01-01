@@ -1,4 +1,4 @@
-export const UI_THEMES = ["standard", "operator", "atelier", "brutal", "harbor"] as const;
+export const UI_THEMES = ["standard", "operator", "atelier", "brutal", "harbor", "atlas"] as const;
 
 export type UiTheme = (typeof UI_THEMES)[number];
 

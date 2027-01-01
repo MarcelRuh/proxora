@@ -35,7 +35,7 @@ function focusRfb(container: HTMLElement | null, rfb: RfbInstance | null) {
 }
 
 const toolbarSelectClass =
-  "h-7 max-w-[11rem] rounded border border-foreground/15 bg-transparent px-1.5 text-[11px] text-slate-300 disabled:opacity-50";
+  "h-7 max-w-[11rem] rounded border border-input bg-card px-1.5 text-[11px] text-foreground disabled:opacity-50";
 
 export function VncConsole(props: Props) {
   const { hostId, node, vmid, running } = props;
@@ -267,29 +267,29 @@ function VncSession({
     <div
       ref={shellRef}
       className={cn(
-        "vnc-shell relative flex flex-col overflow-hidden rounded-xl border border-border bg-[#020617]",
+        "vnc-shell relative flex flex-col overflow-hidden rounded-[var(--ui-radius)] border border-border bg-card",
         fill ? "h-full min-h-0" : "h-[min(70vh,720px)] min-h-[240px] md:min-h-[420px]",
       )}
     >
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-foreground/10 px-3 py-2 text-xs text-slate-300">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-xs text-foreground">
         <span
           className={
             !running || status === "error"
-              ? "text-red-400"
+              ? "text-danger"
               : status === "connected"
-                ? "text-emerald-400"
-                : "text-amber-400"
+                ? "text-success"
+                : "text-warning"
           }
         >
           ● {running ? statusLabel : t("guest.consoleVmStopped")}
         </span>
-        <span className="text-slate-500">VGA {vmid} @ {node}</span>
+        <span className="text-muted-foreground">VGA {vmid} @ {node}</span>
         {status === "connected" ? (
-          <span className="hidden text-slate-400 sm:inline">{t("guest.consoleInputGrabbed")}</span>
+          <span className="hidden text-muted-foreground sm:inline">{t("guest.consoleInputGrabbed")}</span>
         ) : null}
-        {detail && status === "error" ? <span className="text-red-400">{detail}</span> : null}
+        {detail && status === "error" ? <span className="text-danger">{detail}</span> : null}
         <div className="ml-auto flex flex-wrap items-center gap-1">
-          <label className="flex items-center gap-1 text-slate-400">
+          <label className="flex items-center gap-1 text-muted-foreground">
             <span className="sr-only">{t("guest.consoleLayout")}</span>
             <select
               className={toolbarSelectClass}
@@ -316,6 +316,7 @@ function VncSession({
           <Button
             size="icon"
             variant="ghost"
+            aria-label={t("guest.consoleClipboard")}
             title={t("guest.consoleClipboard")}
             disabled={!running || status !== "connected"}
             onClick={() => void pasteClipboard()}
@@ -325,6 +326,8 @@ function VncSession({
           <Button
             size="icon"
             variant="ghost"
+            aria-label={t("console.reconnect")}
+            title={t("console.reconnect")}
             disabled={!running}
             onClick={() => {
               setStatus("connecting");
@@ -334,13 +337,20 @@ function VncSession({
           >
             <RefreshCw className="h-3 w-3" />
           </Button>
-          <Button size="icon" variant="ghost" disabled={!running} onClick={() => void toggleFullscreen()}>
+          <Button
+            size="icon"
+            variant="ghost"
+            aria-label={t("console.fullscreen")}
+            title={t("console.fullscreen")}
+            disabled={!running}
+            onClick={() => void toggleFullscreen()}
+          >
             <Maximize2 className="h-3 w-3" />
           </Button>
         </div>
       </div>
       {running ? (
-        <div className="flex shrink-0 flex-wrap gap-1 border-b border-foreground/10 px-2 py-1 md:hidden">
+        <div className="flex shrink-0 flex-wrap gap-1 border-b border-border px-2 py-1 md:hidden">
           <Button
             size="sm"
             variant="outline"
@@ -441,7 +451,7 @@ function VncSession({
           />
         </>
       ) : (
-        <div className="flex min-h-0 flex-1 items-center justify-center px-6 text-center text-sm text-slate-400">
+        <div className="flex min-h-0 flex-1 items-center justify-center px-6 text-center text-sm text-muted-foreground">
           {t("guest.consoleVmStoppedHint")}
         </div>
       )}

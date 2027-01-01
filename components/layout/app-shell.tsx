@@ -9,6 +9,7 @@ import {
   Boxes,
   AppWindow,
   ClipboardList,
+  ChevronDown,
   HardDrive,
   LayoutDashboard,
   LogOut,
@@ -24,7 +25,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { useEffect, useState, useSyncExternalStore, Suspense, type ComponentType, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, Suspense, type ComponentType, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/api";
@@ -91,6 +92,25 @@ export function AppShell({ children, user }: { children: ReactNode; user: Sessio
   const pathname = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+
+  function closeMenu() {
+    setOpen(false);
+    // The trigger is inert until React has closed the drawer.
+    requestAnimationFrame(() => menuButton.current?.focus());
+  }
+
+  useEffect(() => {
+    if (!open) return;
+    closeButton.current?.focus();
+    const desktop = window.matchMedia("(min-width: 64rem)");
+    function resetMenu() {
+      if (desktop.matches) setOpen(false);
+    }
+    desktop.addEventListener("change", resetMenu);
+    return () => desktop.removeEventListener("change", resetMenu);
+  }, [open]);
   const [navPath, setNavPath] = useState(pathname);
   const [searchOpen, setSearchOpen] = useState(false);
   if (pathname !== navPath) {
@@ -131,12 +151,16 @@ export function AppShell({ children, user }: { children: ReactNode; user: Sessio
     <div className="app-shell relative flex h-dvh overflow-hidden bg-background">
       <UiAtmosphere />
       <aside
+        id="app-navigation"
+        onKeyDown={(event) => {
+          if (open && event.key === "Escape") closeMenu();
+        }}
         className={cn(
-          "app-sidebar fixed inset-y-0 left-0 z-40 flex h-dvh shrink-0 flex-col overflow-hidden border-r bg-sidebar text-sidebar-foreground backdrop-blur-md lg:static lg:inset-auto lg:h-auto lg:self-stretch lg:translate-x-0",
-          open ? "translate-x-0" : "-translate-x-full lg:translate-x-0",
+          "app-sidebar max-lg:fixed inset-y-0 left-0 z-40 flex max-lg:h-dvh shrink-0 flex-col overflow-hidden border-r bg-sidebar text-sidebar-foreground backdrop-blur-md lg:inset-auto lg:self-stretch lg:translate-x-0",
+          open ? "translate-x-0" : "invisible -translate-x-full lg:visible lg:translate-x-0",
         )}
       >
-        <div className="flex shrink-0 items-center gap-3 px-4 py-4">
+        <div className="app-brand flex shrink-0 items-center gap-3 px-4 py-4">
           <BrandMark className="h-11 w-11" />
           <div>
             <p className="proxora-logo text-lg leading-none">{APP_NAME.toUpperCase()}</p>
@@ -144,6 +168,15 @@ export function AppShell({ children, user }: { children: ReactNode; user: Sessio
               {t("nav.subtitle")}
             </p>
           </div>
+          <button
+            type="button"
+            ref={closeButton}
+            aria-label={t("common.close")}
+            className="ml-auto grid size-11 shrink-0 place-items-center lg:hidden"
+            onClick={closeMenu}
+          >
+            <X className="size-5" aria-hidden />
+          </button>
         </div>
         <nav aria-label={t("nav.main")} className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
           {NAV_GROUPS.map((group) => {
@@ -153,8 +186,7 @@ export function AppShell({ children, user }: { children: ReactNode; user: Sessio
             const suite = group.id === "ora" && canSuite && stackApps.length > 0;
             if (!items.length && !suite) return null;
             return (
-              <div key={group.id} className="mb-2">
-                <p className="px-3 pb-1 pt-2 text-[11px] text-sidebar-muted">{t(group.labelKey)}</p>
+              <NavGroup key={group.id} label={t(group.labelKey)}>
                 {items.map((item) => (
                   <NavLink
                     key={item.href}
@@ -182,21 +214,23 @@ export function AppShell({ children, user }: { children: ReactNode; user: Sessio
                       />
                     ))
                   : null}
-              </div>
+              </NavGroup>
             );
           })}
         </nav>
         <div className="app-sidebar-footer shrink-0 space-y-2 border-t p-3">
           <button
             onClick={() => setSearchOpen(true)}
-            className="flex h-9 w-full items-center gap-2 rounded-[var(--ui-radius)] border border-primary/40 px-3 text-xs font-semibold uppercase tracking-wider text-sidebar-muted hover:border-primary hover:text-foreground"
+            aria-label={t("nav.search")}
+            title={`${t("nav.search")} (${shortcut})`}
+            className="app-search flex h-9 w-full items-center gap-2 rounded-[var(--ui-radius)] border border-primary/40 px-3 text-xs font-semibold uppercase tracking-wider text-sidebar-muted hover:border-primary hover:text-foreground"
           >
             <Search className="h-3.5 w-3.5" />
-            {t("nav.search")}
+            <span>{t("nav.search")}</span>
             <kbd className="ml-auto hidden text-[10px] text-sidebar-muted sm:inline">{shortcut}</kbd>
           </button>
           {userHasAnyPermission(user, ["proxora.update", "updates.view"]) ? <SidebarVersion /> : null}
-          <div className="flex items-center gap-2 px-1">
+          <div className="app-account flex items-center gap-2 px-1">
             <div className="min-w-0 flex-1">
               <p className="truncate text-xs font-medium text-sidebar-foreground" title={user.username}>
                 {user.username}
@@ -223,19 +257,22 @@ export function AppShell({ children, user }: { children: ReactNode; user: Sessio
           type="button"
           aria-label={t("common.close")}
           className="fixed inset-0 z-30 bg-black/60 lg:hidden"
-          onClick={() => setOpen(false)}
+          tabIndex={-1}
+          onClick={closeMenu}
         />
       ) : null}
-      <div className="app-main relative z-10 flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
+      <div inert={open} className="app-main relative z-10 flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
         <header className="sticky top-0 z-20 flex items-center gap-3 bg-background/80 px-4 py-3 backdrop-blur-md lg:hidden">
           <Button
             variant="outline"
             size="icon"
-            onClick={() => setOpen((v) => !v)}
+            ref={menuButton}
+            aria-controls="app-navigation"
+            onClick={() => setOpen(true)}
             aria-label={t("nav.menu")}
             aria-expanded={open}
           >
-            {open ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+            <Menu className="h-4 w-4" />
           </Button>
           <BrandMark className="h-8 w-8" />
           <span className="proxora-logo min-w-0 flex-1 truncate text-sm">{APP_NAME.toUpperCase()}</span>
@@ -249,6 +286,53 @@ export function AppShell({ children, user }: { children: ReactNode; user: Sessio
         </main>
       </div>
       <CommandSearch open={searchOpen} onOpenChange={setSearchOpen} />
+    </div>
+  );
+}
+
+// One permission-filtered set of links serves both the sidebar and the Atlas toolbar.
+function NavGroup({ label, children }: { label: string; children: ReactNode }) {
+  const id = useId();
+  const group = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [expanded, setExpanded] = useState(false);
+
+  useEffect(() => {
+    if (!expanded) return;
+    function dismiss(event: Event) {
+      if (!group.current?.contains(event.target as Node)) setExpanded(false);
+    }
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("focusin", dismiss);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("focusin", dismiss);
+    };
+  }, [expanded]);
+
+  return (
+    <div
+      className="nav-group mb-2"
+      ref={group}
+      onKeyDown={(event) => {
+        if (expanded && event.key === "Escape") {
+          setExpanded(false);
+          trigger.current?.focus();
+        }
+      }}
+    >
+      <p className="nav-heading px-3 pb-1 pt-2 text-[11px] text-sidebar-muted">{label}</p>
+      <button
+        type="button"
+        ref={trigger}
+        className="nav-trigger"
+        aria-controls={id}
+        aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}
+      >
+        {label} <ChevronDown className="size-4" aria-hidden />
+      </button>
+      <div id={id} className="nav-links" onClick={() => setExpanded(false)}>{children}</div>
     </div>
   );
 }
@@ -320,7 +404,7 @@ function SidebarVersion() {
   const target = status?.targetVersion ?? current;
   const updating = Boolean(status?.updating);
   return (
-    <Link href="/proxora" className="block rounded-[var(--ui-radius)] border border-[var(--ui-chrome-border)] px-2 py-2 hover:border-primary/50">
+    <Link href="/proxora" className="app-version block rounded-[var(--ui-radius)] border border-[var(--ui-chrome-border)] px-2 py-2 hover:border-primary/50">
       <div className="flex items-center justify-between gap-2 text-[11px]">
         <span className="font-mono text-sidebar-foreground">
           {status?.updateAvailable || updating ? `${current} → ${target}` : `v${current}`}

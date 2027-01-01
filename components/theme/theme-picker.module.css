@@ -1,0 +1,276 @@
+/* Layout. The settings picker follows its own width, not the viewport. */
+
+.container {
+  container-type: inline-size;
+}
+
+.grid,
+.compactGrid {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.compactGrid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.option {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  grid-template-columns: 6rem minmax(0, 1fr);
+  align-content: start;
+  align-items: start;
+  gap: 0.75rem;
+  padding: 0.625rem;
+  border: 1px solid var(--border);
+  border-radius: var(--ui-radius);
+  background: var(--card);
+  color: var(--card-foreground);
+  text-align: start;
+  cursor: pointer;
+  transition: border-color 150ms ease-out, background-color 150ms ease-out;
+}
+
+.compactOption {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border-radius: min(var(--ui-radius), 10px);
+  text-align: center;
+}
+
+@container (min-width: 32rem) {
+  .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .option {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container (min-width: 48rem) {
+  .grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* States. Selection is a check mark plus a heavier frame, focus a detached ring. */
+
+.option:hover {
+  border-color: var(--primary);
+}
+
+.option[aria-pressed="true"] {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 8%, var(--card));
+  box-shadow: 0 0 0 1px var(--primary);
+}
+
+.option:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+
+.check {
+  position: absolute;
+  top: 0.25rem;
+  inset-inline-end: 0.25rem;
+  display: grid;
+  width: 1.375rem;
+  height: 1.375rem;
+  place-items: center;
+  border: 2px solid var(--card);
+  border-radius: 50%;
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.check svg {
+  width: 0.75rem;
+  height: 0.75rem;
+}
+
+.compactOption .check {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
+.compactOption .check svg {
+  width: 0.625rem;
+  height: 0.625rem;
+}
+
+.copy {
+  display: grid;
+  min-width: 0;
+  gap: 0.125rem;
+}
+
+.name {
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+}
+
+.compactOption .name {
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1.125rem;
+}
+
+.body {
+  overflow-wrap: break-word;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+}
+
+/* Miniatures. Every tone resolves against the previewed theme's data-ui scope. */
+
+.preview {
+  display: block;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: min(var(--ui-radius), 8px);
+  background: var(--background);
+  forced-color-adjust: none;
+}
+
+.preview svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.rail {
+  fill: var(--sidebar);
+}
+
+.surface {
+  fill: var(--card);
+  stroke: var(--border);
+}
+
+.outlined {
+  fill: var(--card);
+  stroke: var(--foreground);
+  stroke-width: 2.5px;
+}
+
+.ink {
+  fill: var(--foreground);
+}
+
+.quiet {
+  fill: color-mix(in srgb, var(--muted-foreground) 65%, transparent);
+}
+
+.track {
+  fill: color-mix(in srgb, var(--foreground) 16%, transparent);
+}
+
+.accent {
+  fill: var(--primary);
+}
+
+.accentTint {
+  fill: color-mix(in srgb, var(--primary) 24%, transparent);
+}
+
+.onAccent {
+  fill: var(--primary-foreground);
+}
+
+.onAccentQuiet {
+  fill: color-mix(in srgb, var(--primary-foreground) 60%, transparent);
+}
+
+.second {
+  fill: var(--accent);
+}
+
+.info {
+  fill: var(--proxora-blue);
+}
+
+.success {
+  fill: var(--success);
+}
+
+.gradientStart {
+  stop-color: var(--proxora-pink);
+}
+
+.gradientEnd {
+  stop-color: var(--proxora-purple);
+}
+
+.gauge,
+.gaugeSecond,
+.gaugeTrack {
+  fill: none;
+  stroke-width: 7px;
+}
+
+.gauge {
+  stroke: var(--primary);
+}
+
+.gaugeSecond {
+  stroke: var(--accent);
+}
+
+.gaugeTrack {
+  stroke: color-mix(in srgb, var(--foreground) 16%, transparent);
+}
+
+/* System fonts only: the theme web fonts would be downloaded just for a miniature. */
+
+.mono,
+.serif,
+.poster {
+  letter-spacing: 0;
+}
+
+.mono {
+  font: 700 15px ui-monospace, Menlo, Consolas, monospace;
+}
+
+.serif {
+  font: 600 22px Georgia, "Times New Roman", serif;
+}
+
+.poster {
+  font: 900 40px "Arial Black", Impact, system-ui, sans-serif;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .option {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .option[aria-pressed="true"] {
+    border-color: Highlight;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .option:focus-visible {
+    outline: 3px solid CanvasText;
+    outline-offset: 3px;
+  }
+
+  .check {
+    border-color: Canvas;
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+}

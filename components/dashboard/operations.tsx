@@ -33,14 +33,14 @@ export function OperationsSummary({ update }: { update?: SelfUpdateStatus | null
     } as const] : []),
   ];
   return (
-    <section aria-label={t("ops.title")} className="proxora-panel p-4">
+    <section aria-label={t("ops.title")} className="operations-summary proxora-panel p-4">
       <h2 className="mb-3 text-sm font-medium">{t("ops.title")}</h2>
       <dl className={update === undefined ? "grid gap-3 sm:grid-cols-3" : "grid gap-3 sm:grid-cols-2 xl:grid-cols-5"}>
         {rows.map(({ label, check, detail }) => {
           const state = check?.state ?? fallback;
           const warn = ["overdue", "failed", "stale"].includes(state);
           return (
-            <div key={label}>
+            <div key={label} data-state={state}>
               <dt className="text-xs text-muted-foreground">{label}</dt>
               <dd className="text-sm">
                 <span className={warn ? "font-semibold text-destructive" : "font-medium"}>{t(`ops.${state}`)}</span>
