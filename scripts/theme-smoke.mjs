@@ -7,6 +7,7 @@ import { chromium } from "playwright-core";
 import tailwind from "@tailwindcss/postcss";
 import postcss from "postcss";
 
+const { version } = JSON.parse(readFileSync("package.json", "utf8"));
 const themes = ["operator", "atelier", "brutal", "harbor", "atlas", "standard"];
 const { outputFiles } = await build({
   entryPoints: ["tests/theme-browser.tsx"], bundle: true, write: false, jsx: "automatic",
@@ -46,7 +47,7 @@ const fixtures = {
   },
   "/api/updates/summary": { total: 3, hosts: [{ id: "nova", count: 3 }] },
   "/api/system/operations": { catalog: { ...ok, durationMs: 120, source: "database" }, backups: { backup: ok, restore: ok } },
-  "/api/system/self-update": { currentVersion: "2.7.11", remoteVersion: "2.7.11" },
+  "/api/system/self-update": { currentVersion: version, remoteVersion: version },
   "/api/embeds": { apps: [{ id: "files", name: "Dateien" }] },
 };
 

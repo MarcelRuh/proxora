@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [2.7.12] – 2027-01-01
+
 ### Added
 
 - Choose Atlas for a light workspace with a desktop toolbar and a grid of hosts. Preview all six designs at sign-in or in Settings → Appearance. Existing selections are preserved.
@@ -11,6 +13,11 @@ All notable changes to this project are documented here.
 ### Changed
 
 - Give Operator compact host rows, Atelier a split report, Brutal high-contrast tiles and Harbor circular resource gauges. Improve keyboard navigation and contrast on small screens.
+
+### Fixed
+
+- Restore keyboard focus when closing the mobile menu and keep the sign-in form reachable in short desktop windows.
+- Improve the contrast of ZFS messages and console controls. Give the VNC clipboard, reconnect and fullscreen controls accessible names.
 
 ## [2.7.11] – 2026-12-31
 
